@@ -58,28 +58,43 @@ func (a *API) claimOwner(d *Data, user *User, key string) error {
 }
 
 func (a *API) ownerPlayers(w http.ResponseWriter, r *http.Request) {
+	a.searchPlayers(w, r, canManagePack)
+}
+
+func (a *API) staffPlayers(w http.ResponseWriter, r *http.Request) {
+	a.searchPlayers(w, r, canModerate)
+}
+
+func (a *API) searchPlayers(w http.ResponseWriter, r *http.Request, permitted func(string) bool) {
 	id := a.auth(r)
 	if id == "" {
 		problem(w, 401, "Session expirée.")
 		return
 	}
-	query := strings.ToLower(trim(r.URL.Query().Get("q"), 70))
+	query := trim(r.URL.Query().Get("q"), 70)
 	entries := []PublicUser{}
 	allowed := false
 	a.Store.read(func(d Data) {
 		owner := d.Users[id]
-		if owner == nil || !canManagePack(owner.Role) {
+		if owner == nil || !permitted(owner.Role) {
 			return
 		}
 		allowed = true
+		if exact := d.Users[query]; exact != nil {
+			entries = append(entries, public(exact))
+			return
+		}
+		if query == "" && !canManagePack(owner.Role) {
+			return
+		}
 		for _, u := range d.Users {
-			if strings.Contains(strings.ToLower(u.Name), query) || strings.ToLower(u.ID) == query {
+			if strings.Contains(strings.ToLower(u.Name), strings.ToLower(query)) {
 				entries = append(entries, public(u))
 			}
 		}
 	})
 	if !allowed {
-		problem(w, 403, "Accès fondateur requis.")
+		problem(w, 403, "Accès staff requis.")
 		return
 	}
 	sort.Slice(entries, func(i, j int) bool {

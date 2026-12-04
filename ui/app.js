@@ -68,7 +68,7 @@ const staffLabels={direction:"Direction",administrator:"Administrateur",develope
 const staffBadges=items=>list(items).filter(id=>Object.hasOwn(staffLabels,id)).map(id=>`<span class="staff-label staff-label-${id}">${staffLabels[id]}</span>`).join("");
 
 const titleBadge=title=>Object.hasOwn(titles,title)?`<span class="staff-title title-${title}">${titles[title]}</span>`:"";
-let ownerQuery="",ownerMatches=[];
+let ownerQuery="",ownerMatches=[],staffResetResult=null;
 function detectionText(){
  if(game.detectionError)return game.detectionError;
  if(!game.process)return "En attente de Rocket League.";
@@ -117,19 +117,19 @@ function sessionHeader(){
  light.classList.toggle("online",!!game.process||game.game?.status==="Match en cours");
  light.querySelector("span").textContent=game.process?(game.game?.status||"Rocket League détecté"):"Rocket League fermé";
 }
-let recoveryStage="";
+let recoveryStage=false;
 function passwordRecovery(){
- const confirm=recoveryStage==="confirm";
- view.innerHTML=`<section class="auth-card auth-recovery form" aria-label="Récupération du mot de passe">
+ view.innerHTML=`<section class="auth-card auth-recovery form" aria-label="Réinitialisation par le staff">
  <div class="auth-brand"><img src="logo.png" alt=""><div><strong>Rocket Ladder</strong><small>STUDIO</small></div></div>
- <div class="auth-intro"><h2>${confirm?"Choisis un nouveau mot de passe":"Mot de passe oublié"}</h2>
- <p>${confirm?"Entre le code reçu par e-mail. Il expire après 15 minutes.":"Entre l’adresse de ton compte Rocket Ladder en ligne."}</p></div>
- <form id="${confirm?"reset-confirm":"reset-request"}" class="form">
- <label>Adresse e-mail<input name="email" type="email" autocomplete="email" required value="${esc(authDraft.email)}"></label>
- ${confirm?`<label>Code reçu par e-mail<input name="code" type="text" autocomplete="one-time-code" spellcheck="false" maxlength="24" required></label>
- <label>Nouveau mot de passe<input name="password" type="password" minlength="8" maxlength="128" autocomplete="new-password" required></label>`:""}
- <button class="button primary">${confirm?"Changer le mot de passe":"Recevoir un code"}</button></form>
- <div class="row">${button("Retour à la connexion","reset-back")}${confirm?button("Redemander un code","reset-open"):""}</div>
+ <div class="auth-intro"><h2>Choisis ton nouveau mot de passe</h2>
+ <p>Entre ton identifiant Rocket Ladder et le code transmis par le staff. Le code expire après 15 minutes.</p></div>
+ <form id="reset-confirm" class="form">
+ <label>Identifiant Rocket Ladder<input name="id" spellcheck="false" maxlength="80" required></label>
+ <label>Code du staff<input name="code" autocomplete="one-time-code" spellcheck="false" maxlength="24" required></label>
+ <label>Nouveau mot de passe<input name="password" type="password" minlength="8" maxlength="128" autocomplete="new-password" required></label>
+ <label>Confirme ton nouveau mot de passe<input name="repeat" type="password" minlength="8" maxlength="128" autocomplete="new-password" required></label>
+ <button class="button primary">Enregistrer mon mot de passe</button></form>
+ <div class="row">${button("Retour à la connexion","reset-back")}</div>
  <p id="oauth-feedback" class="muted auth-feedback" role="status" aria-live="polite"></p></section>`;
 }
 function login(){
@@ -150,7 +150,7 @@ function login(){
  <label>Adresse e-mail<input name="email" type="email" value="${esc(authDraft.email)}" autocomplete="email" placeholder="toi@exemple.fr" required></label>
  <label>Mot de passe<input name="password" type="password" autocomplete="${signin?"current-password":"new-password"}" minlength="8" maxlength="128" placeholder="8 caractères minimum" required></label>
  <button id="community-signin" class="button primary auth-submit" ${game.community?"":"disabled"}>${signin?"Se connecter":"Créer mon compte"}</button></form>
- ${signin?button("Mot de passe oublié ?","reset-open","subtle"):""}
+ ${signin?`<p class="muted">Mot de passe oublié · Bientôt disponible</p>${button("J’ai un code du staff","reset-open","subtle")}`:""}
  <div class="row"><p id="community-state" class="muted" role="status">${esc(communityMessage())}</p>
  <button type="button" class="button subtle" id="community-retry" data-action="check-server" ${game.community||game.communityLoading?"hidden":""}>Réessayer</button></div>
  <p class="auth-hint">Rocket Ladder détecte ton compte de jeu sur ce PC après la configuration dans ton profil.</p>
@@ -332,6 +332,7 @@ function publicProfile(){
  ${avatar?`<img class="profile-avatar" src="${avatar}" alt="">`:`<div class="profile-avatar initial">${esc(u.name.slice(0,1).toUpperCase())}</div>`}
  ${decorMark(p.avatar_style,"pack-avatar-motif")}</div>
  <div><div class="row"><h1>${esc(u.name)}</h1>${staffBadges(u.staff_badges)}${packBadge(u.founder)}</div>
+ <p class="sub">ID Rocket Ladder <code>${esc(u.id)}</code></p>
  ${title||packTitle?`<div class="profile-titles"><span class="profile-titles-label">Titre</span>${title}${packTitle?`<span class="staff-title pack-title">${esc(packTitle)}</span>`:""}</div>`:""}
  <div class="row section">${commands}</div></div></div></section>
  <section class="panel section"><h2>Ligues Rocket Ladder</h2>
@@ -341,14 +342,14 @@ function socialName(user){
  return `${profileLink(user.id,user.name)} ${staffBadges(user.staff_badges)} ${packBadge(user.founder)}`;
 }
 function socialMember(user,buttons,status=""){
- return `<div class="social-member row spread"><div><strong>${socialName(user)}</strong>${status?`<p class="muted">${status}</p>`:""}</div><div class="row">${buttons}</div></div>`;
+ return `<div class="social-member row spread"><div><strong>${socialName(user)}</strong><p class="muted">ID <code>${esc(user.id)}</code></p>${status?`<p class="muted">${status}</p>`:""}</div><div class="row">${buttons}</div></div>`;
 }
 function friends(){
  view.innerHTML=`${heading("Amis","Retrouve les joueurs de ta communauté et discute en privé.")}
  <div id="social-local" class="panel section" hidden>En mode local, seuls les profils de cette installation apparaissent. Sur un serveur communautaire, tu peux retrouver les joueurs connectés à ce même serveur.</div>
  <div class="social-grid section">
  <div class="form"><section class="panel form"><h2>Rechercher un joueur</h2>
- <form id="social-search" class="row"><input name="query" type="search" aria-label="Pseudo du joueur" minlength="2" maxlength="40" value="${esc(socialQuery)}" placeholder="Pseudo Rocket Ladder" required><button class="button">Rechercher</button></form>
+ <form id="social-search" class="row"><input name="query" type="search" aria-label="Pseudo ou identifiant du joueur" minlength="2" maxlength="40" value="${esc(socialQuery)}" placeholder="Pseudo ou identifiant Rocket Ladder" required><button class="button">Rechercher</button></form>
  <div id="social-results"></div></section>
  <section class="panel"><div class="row spread"><h2>Demandes d’amis</h2><span id="social-count" class="chip">0</span></div><div id="social-requests"></div></section>
  <section class="panel form"><h2>Mes amis</h2><div id="social-friends"></div>
@@ -554,6 +555,7 @@ function profile(){
  ${avatar?`<img class="profile-avatar" src="${avatar}" alt="">`:`<div class="profile-avatar initial">${esc(p.name.slice(0,1).toUpperCase())}</div>`}
  ${decorMark(f.avatar,"pack-avatar-motif")}</div>
  <div><div class="row"><h1>${esc(p.name)}</h1>${staffBadges(p.staff_badges)}${packBadge(packActive())}</div>
+ <p class="sub">ID Rocket Ladder <code>${esc(p.id)}</code></p>
  <p class="sub">${needsAccount?"Associe un compte pour débloquer tes statistiques.":"Profil Rocket Ladder · "+esc(g.handle)}</p>
  ${title||premiumTitle?`<div class="profile-titles"><span class="profile-titles-label">Titre</span>${title}${premiumTitle?`<span class="staff-title pack-title">${esc(premiumTitle)}</span>`:""}</div>`:""}</div></div></section>
  <div class="grid two section"><div class="form">
@@ -600,12 +602,20 @@ async function uploadMedia(file,kind){
   await doAction({action:"profile-media",kind,[kind]:encoded});
  }catch(e){notify("Impossible de préparer cette image.");}
 }
+function canResetPlayer(user){
+ const role=state.profile.role;
+ if(user.id===state.profile.id||user.role==="owner")return false;
+ return role==="owner"||(role==="admin"&&["staff","player"].includes(user.role))||(role==="staff"&&user.role==="player");
+}
 function ownerNames(){
  const box=$("owner-results");
  if(!box)return;
  box.innerHTML=ownerMatches.length?ownerMatches.map(user=>`<div class="form section"><div class="row"><strong>${esc(user.name)}</strong> ${staffBadges(user.staff_badges)} ${titleBadge(user.title)} ${packBadge(user.founder)}
- ${packButton(user.founder?"Retirer le pack":"Activer le pack","pack-access",user.id)}
+ ${packManager()?packButton(user.founder?"Retirer le pack":"Activer le pack","pack-access",user.id):""}
  ${state.profile.role==="owner"&&user.role!=="owner"?packButton(user.role==="admin"?"Retirer Administrateur":"Nommer Administrateur","pack-admin",user.id):""}</div>
+ <p class="sub">ID Rocket Ladder <code>${esc(user.id)}</code></p>
+ ${canResetPlayer(user)?socialButton("Créer un code de réinitialisation","staff-reset",user):""}
+ ${staffResetResult?.id===user.id&&staffResetResult.issuer===state.profile.id?`<label>Code privé · expire après 15 minutes<input readonly value="${esc(staffResetResult.code)}"></label><p class="muted">Remets le code et son identifiant au joueur après avoir vérifié son identité.</p>`:""}
  ${state.profile.role==="owner"?`<form class="title-form row" data-id="${esc(user.id)}">
  <select name="title" aria-label="Titre de ${esc(user.name)}" class="compact-select">
  ${opt("","Aucun titre",!user.title)}${Object.entries(titles).map(([id,label])=>opt(id,label,user.title===id)).join("")}
@@ -614,7 +624,7 @@ function ownerNames(){
  <label>Badge staff<select name="kind" class="compact-select">
  ${opt("","Aucun badge",!user.staff_badge)}
  ${Object.entries(staffLabels).map(([id,label])=>opt(id,label,user.staff_badge===id)).join("")}
- </select></label><button class="button">Enregistrer le badge</button></form>`:""}</div>`).join(""):'<p class="muted">Recherche un pseudo pour afficher les comptes.</p>';
+ </select></label><button class="button">Enregistrer le badge</button></form>`:""}</div>`).join(""):'<p class="muted">Recherche un pseudo ou un identifiant pour afficher les comptes.</p>';
 }
 async function ownerSearch(){
  try{ownerMatches=await window.ladderOwnerPlayers(ownerQuery);ownerNames();}
@@ -625,9 +635,9 @@ function staff(){
  <form id="staff-theme" class="panel form section"><h2>Thème événementiel</h2>
  <div class="row"><label>Thème de la communauté <select name="kind">${Object.entries(themes).map(([v,n])=>opt(v,n,(state.theme||"normal")===v)).join("")}</select></label>
  <button class="button primary">Appliquer</button></div></form>
- ${packManager()?`<section class="panel form section"><h2>Titres et accès Fondateur</h2>
- <form id="owner-search" class="row"><input name="query" placeholder="Rechercher un pseudo" value="${esc(ownerQuery)}" maxlength="70">
- <button class="button">Rechercher</button></form><div id="owner-results"></div></section>`:""}
+ <section class="panel form section"><h2>Gestion des comptes</h2>
+ <form id="owner-search" class="row"><input name="query" placeholder="Pseudo ou identifiant Rocket Ladder" value="${esc(ownerQuery)}" maxlength="70">
+ <button class="button">Rechercher</button></form><div id="owner-results"></div></section>
  <div class="form section">${list(state.disputes).length?list(state.disputes).map(m=>`
  <form class="panel form staff-score" data-id="${esc(m.id)}"><h2>${esc(modeName(m.mode))} · ${esc(m.id)}</h2>
  <p class="sub">Déclarations ${esc(JSON.stringify(m.reports))}</p><div class="row"><label>Bleus<input name="blue" type="number" min="0" max="99" required></label>
@@ -717,19 +727,16 @@ $("quit").addEventListener("click",()=>window.ladderQuit());
 view.addEventListener("submit",async event=>{
  event.preventDefault();const form=event.target, data=Object.fromEntries(new FormData(form));
  switch(form.id){
- case "reset-request":case "reset-confirm":{
+ case "reset-confirm":{
   if(busy)return;
-  authDraft.email=String(data.email||"");
-  const confirm=form.id==="reset-confirm";
+  if(data.password!==data.repeat){oauthNotice("Les deux mots de passe doivent être identiques.",true);break;}
   authLock(true);
   try{
-   const detail={email:authDraft.email};
-   if(confirm){detail.code=data.code;detail.password=data.password;}
-   await window.ladderPasswordRecovery(confirm,detail);
-   recoveryStage=confirm?"":"confirm";
+   await window.ladderPasswordRecovery({id:data.id,code:data.code,password:data.password});
+   recoveryStage=false;
    registration=false;
    render();
-   oauthNotice(confirm?"Mot de passe modifié. Tu peux te connecter.":"Si cette adresse correspond à un compte, un code est envoyé. Vérifie aussi tes courriers indésirables.");
+   oauthNotice("Mot de passe modifié. Tu peux te connecter.");
   }catch(e){oauthNotice(e,true);}finally{authLock(false);}
   break;
  }
@@ -756,7 +763,7 @@ view.addEventListener("submit",async event=>{
  case "staff-theme":await doAction({action:"staff-theme",kind:data.kind});break;
  case "admin":await doAction({action:"admin",key:data.key});break;
  case "claim-owner":await doAction({action:"claim-owner",key:data.key});break;
- case "owner-search":ownerQuery=data.query;await ownerSearch();break;
+ case "owner-search":staffResetResult=null;ownerQuery=data.query;await ownerSearch();break;
  default:
    if(form.classList.contains("staff-score"))await doAction({action:"resolve",id:form.dataset.id,blue:number(data.blue),orange:number(data.orange)});
    if(form.classList.contains("staff-badge")){await doAction({action:"staff-badge",user:form.dataset.id,kind:data.kind});await ownerSearch();}
@@ -793,9 +800,9 @@ view.addEventListener("click",async event=>{
  const action=button.dataset.action;
  switch(action){
  case "reset-open":
-  saveAuthDraft();recoveryStage="request";render();break;
+  saveAuthDraft();recoveryStage=true;render();break;
  case "reset-back":
-  recoveryStage="";registration=false;render();break;
+  recoveryStage=false;registration=false;render();break;
  case "auth-signin":case "auth-register":
   saveAuthDraft();registration=action==="auth-register";render();break;
  case "enable-local":
@@ -824,6 +831,21 @@ view.addEventListener("click",async event=>{
   try{await window.ladderStyleFounderClip(button.dataset.id,action==="pack-intro"?"intro":"outro");await loadClips(true);}
   catch(e){notify(e);}finally{button.disabled=false;}
   break;
+ case "staff-reset":{
+  const user=ownerMatches.find(row=>row.id===button.dataset.id);
+  if(!user||!canResetPlayer(user))break;
+  const issuer=state.profile.id;
+  button.disabled=true;
+  try{
+   const result=await window.ladderAction({action:"staff-password-reset",user:user.id});
+   if(state?.profile.id===issuer&&page==="staff"){
+    staffResetResult={id:user.id,issuer,code:result.code};
+    ownerNames();
+    $("owner-results")?.querySelector("input[readonly]")?.select();
+   }
+  }catch(e){notify(e);}finally{button.disabled=false;}
+  break;
+ }
  case "pack-access":case "pack-admin":{
   const user=ownerMatches.find(row=>row.id===button.dataset.id);
   if(!user)break;
@@ -872,7 +894,7 @@ view.addEventListener("click",async event=>{
   break;
  case "account-history":
   accountFilter=button.dataset.id;page="history";render();break;
- case "logout":await window.ladderLogout();socialGeneration++;profileRequest++;playerCard=null;socialData={};socialPeer="";socialQuery="";accountFilter="";state=null;page="overview";registration=false;render();break;
+ case "logout":staffResetResult=null;ownerMatches=[];ownerQuery="";await window.ladderLogout();socialGeneration++;profileRequest++;playerCard=null;socialData={};socialPeer="";socialQuery="";accountFilter="";state=null;page="overview";registration=false;render();break;
  case "stats-doc":window.ladderOpen("https://www.rocketleague.com/developer/stats-api?lang=fr");break;
  case "activate-account":await switchGameAccount(button.dataset.id,button);break;
  case "remove-account":await doAction({action:"remove-account",id:button.dataset.id});break;

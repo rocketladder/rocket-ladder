@@ -47,7 +47,8 @@ func (a *API) social(w http.ResponseWriter, r *http.Request) {
 		problem(w, 401, "Session expirée.")
 		return
 	}
-	q := strings.ToLower(trim(r.URL.Query().Get("q"), 40))
+	exactQuery := trim(r.URL.Query().Get("q"), 40)
+	q := strings.ToLower(exactQuery)
 	peer := r.URL.Query().Get("peer")
 	result := map[string]any{}
 	allowed := true
@@ -99,7 +100,7 @@ func (a *API) social(w http.ResponseWriter, r *http.Request) {
 		})
 		if len([]rune(q)) >= 2 {
 			for uid, u := range d.Users {
-				if uid == id || d.Friends[friendPair(id, uid)].Kind != "" || !strings.Contains(strings.ToLower(u.Name), q) {
+				if uid == id || d.Friends[friendPair(id, uid)].Kind != "" || !(uid == exactQuery || d.Users[exactQuery] == nil && strings.Contains(strings.ToLower(u.Name), q)) {
 					continue
 				}
 				results = append(results, public(u))

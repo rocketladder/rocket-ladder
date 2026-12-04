@@ -158,18 +158,14 @@ func (d *Desktop) authenticate(detail map[string]any) (bool, error) {
 	d.saveSession(address, value.Token)
 	return true, nil
 }
-func (d *Desktop) passwordRecovery(confirm bool, detail map[string]string) (json.RawMessage, error) {
+func (d *Desktop) passwordRecovery(detail map[string]string) (json.RawMessage, error) {
 	d.mu.Lock()
 	address := d.community
 	d.mu.Unlock()
 	if address == "" {
 		return nil, errors.New("Le service Rocket Ladder n’est pas disponible.")
 	}
-	route := "password/request"
-	if confirm {
-		route = "password/confirm"
-	}
-	return d.request(context.Background(), address, route, "", detail)
+	return d.request(context.Background(), address, "password/staff-confirm", "", detail)
 }
 
 func (d *Desktop) serviceInfo(address string) (json.RawMessage, error) {
@@ -516,7 +512,7 @@ func main() {
 		},
 		"ladderPasswordRecovery": d.passwordRecovery,
 		"ladderOwnerPlayers": func(query string) (json.RawMessage, error) {
-			return d.sessionRequest("owner/players?q="+url.QueryEscape(query), nil)
+			return d.sessionRequest("staff/players?q="+url.QueryEscape(query), nil)
 		},
 		"ladderAction":    func(a map[string]any) (json.RawMessage, error) { return d.sessionRequest("action", a) },
 		"ladderOpen":      openExternal,

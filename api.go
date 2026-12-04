@@ -137,13 +137,15 @@ func (a *API) route(m *http.ServeMux) {
 			"steam": a.provider("steam") != nil})
 	})
 	m.HandleFunc("POST /api/login", a.login)
-	m.HandleFunc("POST /api/password/request", a.requestReset)
-	m.HandleFunc("POST /api/password/confirm", a.confirmReset)
+	m.HandleFunc("POST /api/password/request", recoveryUnavailable)
+	m.HandleFunc("POST /api/password/confirm", recoveryUnavailable)
+	m.HandleFunc("POST /api/password/staff-confirm", a.confirmStaffReset)
 	m.HandleFunc("POST /api/oauth/start", a.oauthStart)
 	m.HandleFunc("GET /api/oauth/callback/{provider}", a.oauthCallback)
 	m.HandleFunc("POST /api/oauth/poll", a.oauthPoll)
 	m.HandleFunc("GET /api/dashboard", a.dashboard)
 	m.HandleFunc("GET /api/owner/players", a.ownerPlayers)
+	m.HandleFunc("GET /api/staff/players", a.staffPlayers)
 	m.HandleFunc("POST /api/action", a.action)
 	m.HandleFunc("GET /api/social", a.social)
 	m.HandleFunc("GET /api/social/profile", a.publicProfile)
@@ -385,8 +387,13 @@ func (a *API) action(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &in) {
 		return
 	}
+	var resetCode string
 	err := a.Store.change(func(d *Data) error {
 		u := d.Users[id]
+		session := d.Sessions[hashToken(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))]
+		if u == nil || session.User != id || session.Until <= now() {
+			return errors.New("Session expirée.")
+		}
 		switch in.Action {
 		case "social-privacy", "friend-request", "friend-accept", "friend-remove", "friend-block", "friend-unblock", "direct-message":
 			return socialAction(d, u, in)
@@ -586,6 +593,10 @@ func (a *API) action(w http.ResponseWriter, r *http.Request) {
 			if err := a.claimOwner(d, u, in.Key); err != nil {
 				return err
 			}
+		case "staff-password-reset":
+			var err error
+			resetCode, err = startStaffReset(d, u, d.Users[in.User], now())
+			return err
 		case "staff-theme":
 			if !canModerate(u.Role) {
 				return errors.New("Ce réglage est réservé au staff.")
@@ -666,6 +677,10 @@ func (a *API) action(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		problem(w, 409, err.Error())
+		return
+	}
+	if resetCode != "" {
+		response(w, map[string]string{"code": resetCode})
 		return
 	}
 	response(w, map[string]bool{"ok": true})
