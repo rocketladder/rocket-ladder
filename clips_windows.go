@@ -1,0 +1,425 @@
+//go:build windows && !server
+
+package main
+
+import (
+	"context"
+	"encoding/csv"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+	"unicode"
+	"unsafe"
+
+	webview2 "github.com/jchv/go-webview2"
+	"golang.org/x/sys/windows"
+)
+
+const hotkeyID = 4372
+
+var hotkeySave func()
+var segmentName = regexp.MustCompile(`^part-[0-9]{2}\.ts$`)
+
+type ClipRecorder struct {
+	mu                    sync.Mutex
+	config, cache, folder string
+	key                   string
+	cmd                   *exec.Cmd
+	work                  string
+	busy                  bool
+	status                string
+}
+type ClipInfo struct {
+	Name string `json:"name"`
+	At   int64  `json:"at"`
+	Size int64  `json:"size"`
+}
+
+func newRecorder(root string) *ClipRecorder {
+	home, err := windows.KnownFolderPath(windows.FOLDERID_Videos, 0)
+	if err != nil {
+		home = root
+	}
+	c := &ClipRecorder{config: filepath.Join(root, "capture.json"), cache: filepath.Join(root, "buffer"), folder: filepath.Join(home, "Rocket Ladder"), key: "F8", status: "Capture arrêtée"}
+	if raw, err := os.ReadFile(c.config); err == nil {
+		var k string
+		if json.Unmarshal(raw, &k) == nil {
+			if _, _, err := parseHotkey(k); err == nil && !strings.Contains(k, "+") {
+				c.key = k
+			}
+		}
+	}
+	return c
+}
+func parseHotkey(combo string) (uintptr, uintptr, error) {
+	parts := strings.Split(strings.ToUpper(strings.TrimSpace(combo)), "+")
+	var mods, key uintptr
+	for _, part := range parts {
+		switch part {
+		case "CTRL":
+			mods |= 2
+		case "SHIFT":
+			mods |= 4
+		case "ALT":
+			mods |= 1
+		case "WIN":
+			mods |= 8
+		default:
+			if key != 0 {
+				return 0, 0, errors.New("Un raccourci contient une seule touche principale.")
+			}
+			if len(part) == 1 && ((part[0] >= 'A' && part[0] <= 'Z') || (part[0] >= '0' && part[0] <= '9')) {
+				key = uintptr(part[0])
+				continue
+			}
+			var number int
+			if _, err := fmt.Sscanf(part, "F%d", &number); err == nil && number >= 1 && number <= 12 && part == fmt.Sprintf("F%d", number) {
+				key = uintptr(0x70 + number - 1)
+				continue
+			}
+			return 0, 0, errors.New("Utilise une lettre, un chiffre ou une touche de F1 à F12.")
+		}
+	}
+	if key == 0 {
+		return 0, 0, errors.New("Choisis une lettre, un chiffre ou une touche de F1 à F12.")
+	}
+	return mods | 0x4000, key, nil
+}
+func (c *ClipRecorder) hotkey(view webview2.WebView, combo string) error {
+	mods, key, err := parseHotkey(combo)
+	if err != nil {
+		return err
+	}
+	// WebView invokes bindings on the window thread. Waiting on Dispatch here
+	// would prevent that same thread from registering the hotkey.
+	hwnd := uintptr(view.Window())
+	unregister := user32.NewProc("UnregisterHotKey")
+	register := user32.NewProc("RegisterHotKey")
+	c.mu.Lock()
+	old := c.key
+	c.mu.Unlock()
+	previous, _, _ := unregister.Call(hwnd, hotkeyID)
+	ok, _, _ := register.Call(hwnd, hotkeyID, mods, key)
+	if ok == 0 {
+		if previous != 0 {
+			if oldMods, oldKey, oldErr := parseHotkey(old); oldErr == nil {
+				register.Call(hwnd, hotkeyID, oldMods, oldKey)
+			}
+		}
+		return errors.New("Cette touche est déjà utilisée par Windows ou une autre application.")
+	}
+	c.mu.Lock()
+	c.key = combo
+	c.mu.Unlock()
+	data, _ := json.Marshal(combo)
+	_ = os.WriteFile(c.config, data, 0600)
+	return nil
+}
+func ffmpegPath() string {
+	if path, err := exec.LookPath("ffmpeg.exe"); err == nil {
+		return path
+	}
+	exe, err := os.Executable()
+	if err == nil {
+		p := filepath.Join(filepath.Dir(exe), "ffmpeg.exe")
+		if _, e := os.Stat(p); e == nil {
+			return p
+		}
+	}
+	local := os.Getenv("LOCALAPPDATA")
+	if local != "" {
+		matches, _ := filepath.Glob(filepath.Join(local, "Microsoft", "WinGet", "Packages", "Gyan.FFmpeg*", "*", "bin", "ffmpeg.exe"))
+		if len(matches) > 0 {
+			return matches[0]
+		}
+	}
+	return ""
+}
+
+var windowSearch struct {
+	sync.Mutex
+	targets map[uint32]bool
+	result  uintptr
+}
+var findGameWindowCallback = syscall.NewCallback(func(hwnd, lParam uintptr) uintptr {
+	if visible, _, _ := user32.NewProc("IsWindowVisible").Call(hwnd); visible == 0 {
+		return 1
+	}
+	var pid uint32
+	user32.NewProc("GetWindowThreadProcessId").Call(hwnd, uintptr(unsafe.Pointer(&pid)))
+	if windowSearch.targets[pid] {
+		windowSearch.result = hwnd
+		return 0
+	}
+	return 1
+})
+
+func gameWindow() uintptr {
+	snapshot, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
+	if err != nil {
+		return 0
+	}
+	defer windows.CloseHandle(snapshot)
+	p := windows.ProcessEntry32{Size: uint32(unsafe.Sizeof(windows.ProcessEntry32{}))}
+	targets := map[uint32]bool{}
+	for err = windows.Process32First(snapshot, &p); err == nil; err = windows.Process32Next(snapshot, &p) {
+		if strings.EqualFold(windows.UTF16ToString(p.ExeFile[:]), "RocketLeague.exe") {
+			targets[p.ProcessID] = true
+		}
+	}
+	if len(targets) == 0 {
+		return 0
+	}
+	windowSearch.Lock()
+	defer windowSearch.Unlock()
+	windowSearch.targets, windowSearch.result = targets, 0
+	user32.NewProc("EnumWindows").Call(findGameWindowCallback, 0)
+	return windowSearch.result
+}
+func (c *ClipRecorder) start() (bool, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.cmd != nil {
+		return true, nil
+	}
+	if c.busy {
+		return false, errors.New("Attends la fin de l’export du clip.")
+	}
+	ffmpeg := ffmpegPath()
+	if ffmpeg == "" {
+		return false, errors.New("FFmpeg est requis. Installe l’encodeur, puis relance Rocket Ladder.")
+	}
+	hwnd := gameWindow()
+	if hwnd == 0 {
+		return false, errors.New("Ouvre Rocket League en mode fenêtré ou sans bordure.")
+	}
+	if err := os.MkdirAll(c.cache, 0700); err != nil {
+		return false, err
+	}
+	work, err := os.MkdirTemp(c.cache, "capture-")
+	if err != nil {
+		return false, err
+	}
+	log, err := os.Create(filepath.Join(work, "capture.log"))
+	if err != nil {
+		_ = os.RemoveAll(work)
+		return false, err
+	}
+	cmd := exec.Command(ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-f", "gdigrab", "-draw_mouse", "0", "-framerate", "30",
+		"-i", fmt.Sprintf("hwnd=%d", hwnd), "-an", "-vf", "scale=1280:-2", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+		"-g", "30", "-keyint_min", "30", "-sc_threshold", "0", "-f", "segment", "-segment_time", "1", "-segment_wrap", "45",
+		"-segment_list_size", "42", "-segment_list_flags", "+live", "-segment_list_type", "csv", "-segment_list", "segments.csv",
+		"-segment_format", "mpegts", "-reset_timestamps", "1", "part-%02d.ts")
+	cmd.Dir = work
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	cmd.Stderr = log
+	if err := cmd.Start(); err != nil {
+		_ = log.Close()
+		_ = os.RemoveAll(work)
+		return false, err
+	}
+	c.cmd, c.work, c.status = cmd, work, "Tampon de capture actif · vidéo de la fenêtre Rocket League"
+	go func() {
+		err := cmd.Wait()
+		_ = log.Close()
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.cmd == cmd {
+			c.cmd = nil
+			if err != nil {
+				c.status = "Capture interrompue. Vérifie le mode fenêtré ou sans bordure."
+				if output, readErr := os.ReadFile(filepath.Join(work, "capture.log")); readErr == nil {
+					lines := strings.Split(strings.TrimSpace(string(output)), "\n")
+					if last := trim(lines[len(lines)-1], 240); last != "" {
+						c.status += " FFmpeg · " + last
+					}
+				}
+			} else {
+				c.status = "Capture arrêtée"
+			}
+		}
+		if !c.busy {
+			_ = os.RemoveAll(work)
+		}
+	}()
+	return true, nil
+}
+func (c *ClipRecorder) stop() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.cmd != nil {
+		_ = c.cmd.Process.Kill()
+		c.cmd = nil
+	}
+	c.status = "Capture arrêtée"
+	return true
+}
+func (c *ClipRecorder) captureHotkey() {
+	c.mu.Lock()
+	running, busy := c.cmd != nil, c.busy
+	c.mu.Unlock()
+	if busy {
+		return
+	}
+	if !running {
+		if _, err := c.start(); err != nil {
+			c.mu.Lock()
+			c.status = err.Error()
+			c.mu.Unlock()
+		}
+		return
+	}
+	if _, err := c.save(); err != nil {
+		c.mu.Lock()
+		if !c.busy {
+			c.status = err.Error()
+		}
+		c.mu.Unlock()
+	}
+}
+
+func (c *ClipRecorder) save() (ClipInfo, error) {
+	c.mu.Lock()
+	if c.cmd == nil || c.busy {
+		c.mu.Unlock()
+		return ClipInfo{}, errors.New("Démarre le tampon ou attends la fin de l’export en cours.")
+	}
+	work := c.work
+	c.busy = true
+	c.status = "Export du clip…"
+	c.mu.Unlock()
+	var finalErr error
+	defer func() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		c.busy = false
+		if finalErr != nil {
+			c.status = finalErr.Error()
+		} else {
+			c.status = "Clip enregistré dans Mes clips"
+		}
+		if c.cmd == nil {
+			_ = os.RemoveAll(work)
+		}
+	}()
+	clip, err := c.export(work)
+	finalErr = err
+	return clip, err
+}
+func (c *ClipRecorder) export(work string) (ClipInfo, error) {
+	src, err := os.Open(filepath.Join(work, "segments.csv"))
+	if err != nil {
+		return ClipInfo{}, errors.New("Attends quelques secondes que le tampon se remplisse.")
+	}
+	rows, _ := csv.NewReader(src).ReadAll()
+	_ = src.Close()
+	if len(rows) < 2 {
+		return ClipInfo{}, errors.New("Le tampon enregistre encore ses premiers instants.")
+	}
+	if len(rows) > 30 {
+		rows = rows[len(rows)-30:]
+	}
+	export, err := os.MkdirTemp(c.cache, "export-")
+	if err != nil {
+		return ClipInfo{}, err
+	}
+	defer os.RemoveAll(export)
+	var playlist strings.Builder
+	count := 0
+	for _, row := range rows {
+		if len(row) < 1 || !segmentName.MatchString(row[0]) {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(work, row[0]))
+		if err != nil || len(raw) == 0 {
+			continue
+		}
+		name := fmt.Sprintf("%02d.ts", count)
+		if err = os.WriteFile(filepath.Join(export, name), raw, 0600); err != nil {
+			return ClipInfo{}, err
+		}
+		fmt.Fprintf(&playlist, "file '%s'\n", name)
+		count++
+	}
+	if count < 2 {
+		return ClipInfo{}, errors.New("Segments de capture insuffisants.")
+	}
+	if err = os.WriteFile(filepath.Join(export, "concat.txt"), []byte(playlist.String()), 0600); err != nil {
+		return ClipInfo{}, err
+	}
+	if err = os.MkdirAll(c.folder, 0700); err != nil {
+		return ClipInfo{}, err
+	}
+	name := time.Now().Format("2006-01-02_15-04-05") + "-" + secret(3) + ".mp4"
+	path := filepath.Join(c.folder, name)
+	partial := filepath.Join(c.folder, "."+name)
+	defer os.Remove(partial)
+	ffmpeg := ffmpegPath()
+	if ffmpeg == "" {
+		return ClipInfo{}, errors.New("Encodeur FFmpeg introuvable.")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, ffmpeg, "-loglevel", "error", "-nostdin", "-y", "-f", "concat", "-safe", "1", "-i", "concat.txt", "-t", "30", "-c", "copy", "-movflags", "+faststart", partial)
+	cmd.Dir = export
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	if err = cmd.Run(); err != nil {
+		return ClipInfo{}, errors.New("L’encodeur n’a pas pu assembler le clip.")
+	}
+	if err = os.Rename(partial, path); err != nil {
+		return ClipInfo{}, err
+	}
+	stat, err := os.Stat(path)
+	if err != nil {
+		return ClipInfo{}, err
+	}
+	return ClipInfo{name, stat.ModTime().Unix(), stat.Size()}, nil
+}
+func (c *ClipRecorder) state() map[string]any {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	clips := []ClipInfo{}
+	entries, _ := os.ReadDir(c.folder)
+	for _, entry := range entries {
+		if entry.IsDir() || strings.HasPrefix(entry.Name(), ".") || strings.ToLower(filepath.Ext(entry.Name())) != ".mp4" {
+			continue
+		}
+		info, err := entry.Info()
+		if err == nil {
+			clips = append(clips, ClipInfo{entry.Name(), info.ModTime().Unix(), info.Size()})
+		}
+	}
+	sort.SliceStable(clips, func(i, j int) bool { return clips[i].At > clips[j].At })
+	if len(clips) > 60 {
+		clips = clips[:60]
+	}
+	return map[string]any{"key": c.key, "status": c.status, "running": c.cmd != nil, "busy": c.busy, "folder": c.folder, "clips": clips, "encoder": ffmpegPath() != ""}
+}
+func (c *ClipRecorder) open(name string) bool {
+	path := c.folder
+	if name != "" {
+		if name != filepath.Base(name) || strings.ToLower(filepath.Ext(name)) != ".mp4" || strings.ContainsFunc(name, unicode.IsControl) {
+			return false
+		}
+		path = filepath.Join(c.folder, name)
+	}
+	if _, err := os.Stat(path); err != nil {
+		return false
+	}
+	p, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return false
+	}
+	result, _, _ := windows.NewLazySystemDLL("shell32.dll").NewProc("ShellExecuteW").
+		Call(0, uintptr(unsafe.Pointer(windows.StringToUTF16Ptr("open"))), uintptr(unsafe.Pointer(p)), 0, 0, 1)
+	return result > 32
+}

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 230 104">
+<defs><linearGradient id="pumpkin" x2="0" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#ffb45c"/><stop offset="1" stop-color="#d94b55"/></linearGradient></defs>
+<g stroke="#ffc58a" stroke-width="2" stroke-linejoin="round">
+<g transform="translate(113 15)"><path d="M38 20q4-12 1-18l9-2 2 19" fill="#578657"/><path d="M43 18C18 8 2 24 2 51c0 23 16 32 40 29 24 4 42-9 42-32 0-22-17-36-41-30Z" fill="url(#pumpkin)"/><path d="M43 22q-24 13-12 52m17-50q24 16 12 48" fill="none" opacity=".7"/><path d="m18 44 14-11 8 15zm32 4 8-15 13 11zm-26 8 11 3 7-5 8 5 13-4q-5 15-20 15T24 56z" fill="#49213b" stroke="#ffe487"/></g>
+<g transform="translate(59 40) scale(.66)"><path d="M38 20q4-12 1-18l9-2 2 19" fill="#578657"/><path d="M43 18C18 8 2 24 2 51c0 23 16 32 40 29 24 4 42-9 42-32 0-22-17-36-41-30Z" fill="url(#pumpkin)"/><path d="M43 22q-24 13-12 52m17-50q24 16 12 48" fill="none"/></g>
+</g></svg>

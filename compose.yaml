@@ -1,0 +1,40 @@
+services:
+  ladder:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    environment:
+      RL_PUBLIC_URL: https://${LADDER_DOMAIN:?Renseigne LADDER_DOMAIN}
+      RL_EPIC_ID: ${RL_EPIC_ID:-}
+      RL_EPIC_SECRET: ${RL_EPIC_SECRET:-}
+      RL_EPIC_DEPLOYMENT_ID: ${RL_EPIC_DEPLOYMENT_ID:-}
+      RL_GOOGLE_ID: ${RL_GOOGLE_ID:-}
+      RL_GOOGLE_SECRET: ${RL_GOOGLE_SECRET:-}
+      RL_FACEBOOK_ID: ${RL_FACEBOOK_ID:-}
+      RL_FACEBOOK_SECRET: ${RL_FACEBOOK_SECRET:-}
+      RL_OWNER_KEY: ${RL_OWNER_KEY:?Renseigne une cle fondateur}
+      RL_STAFF_KEY: ${RL_STAFF_KEY:-}
+      RL_PAYPAL_URL: ${RL_PAYPAL_URL:-}
+      RL_SEASON_START: ${RL_SEASON_START:-}
+      RL_RESEND_KEY: ${RL_RESEND_KEY:-}
+      RL_RESET_FROM: ${RL_RESET_FROM:-}
+      RL_TRUST_PROXY: "1"
+    restart: unless-stopped
+    volumes:
+      - ladder_data:/data
+  caddy:
+    image: caddy:2-alpine
+    environment:
+      LADDER_DOMAIN: ${LADDER_DOMAIN:?Renseigne LADDER_DOMAIN}
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+      - caddy_config:/config
+volumes:
+  ladder_data:
+  certificates:
+  caddy_config:

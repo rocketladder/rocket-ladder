@@ -1,0 +1,7 @@
+{$LADDER_DOMAIN} {
+	@ladder path /api/* /healthz
+	reverse_proxy @ladder ladder:8765 {
+		header_up X-RL-Client-IP {remote_host}
+	}
+	respond 404
+}
