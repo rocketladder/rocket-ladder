@@ -10,22 +10,24 @@ import (
 )
 
 type FounderPack struct {
-	Page   string          `json:"page,omitempty"`
-	Events map[string]bool `json:"events,omitempty"`
-	Number int             `json:"number"`
-	Since  int64           `json:"since"`
-	Active bool            `json:"active"`
-	Avatar string          `json:"avatar,omitempty"`
-	Banner string          `json:"banner,omitempty"`
-	Intro  string          `json:"intro,omitempty"`
-	Title  string          `json:"title,omitempty"`
-	Clips  []string        `json:"clips,omitempty"`
+	Plan      string          `json:"plan,omitempty"`
+	ExpiresAt int64           `json:"expires_at,omitempty"`
+	Page      string          `json:"page,omitempty"`
+	Events    map[string]bool `json:"events,omitempty"`
+	Number    int             `json:"number"`
+	Since     int64           `json:"since"`
+	Active    bool            `json:"active"`
+	Avatar    string          `json:"avatar,omitempty"`
+	Banner    string          `json:"banner,omitempty"`
+	Intro     string          `json:"intro,omitempty"`
+	Title     string          `json:"title,omitempty"`
+	Clips     []string        `json:"clips,omitempty"`
 }
 
 func canManagePack(role string) bool { return role == "admin" || role == "owner" }
 
-func paypalLink() string {
-	raw := strings.TrimSpace(os.Getenv("RL_PAYPAL_URL"))
+func paypalLink(variable string) string {
+	raw := strings.TrimSpace(os.Getenv(variable))
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme != "https" || u.User != nil || u.Path == "" || u.Path == "/" {
 		return ""
@@ -47,7 +49,26 @@ func seasonStart() int64 {
 
 var founderClipName = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{2}-[0-9]{2}-[0-9]{2}-[A-Za-z0-9_-]{4}\.mp4$`)
 
-func activeFounder(u *User) bool { return u != nil && u.Founder.Active }
+func activeFounder(u *User) bool {
+	return u != nil && u.Founder.Active && (u.Founder.ExpiresAt == 0 || u.Founder.ExpiresAt > now())
+}
+
+func founderView(u *User) FounderPack {
+	if activeFounder(u) {
+		return u.Founder
+	}
+	return FounderPack{Number: u.Founder.Number, Since: u.Founder.Since, Plan: u.Founder.Plan, ExpiresAt: u.Founder.ExpiresAt}
+}
+
+func founderExpiry(plan string, from time.Time) (int64, bool) {
+	months := map[string]int{"1m": 1, "3m": 3, "1y": 12}[plan]
+	if months == 0 {
+		return 0, plan == "lifetime"
+	}
+	first := time.Date(from.Year(), from.Month()+time.Month(months), 1, from.Hour(), from.Minute(), from.Second(), 0, time.UTC)
+	lastDay := first.AddDate(0, 1, -1).Day()
+	return first.AddDate(0, 0, min(from.Day(), lastDay)-1).Unix(), true
+}
 
 func founderAction(d *Data, u *User, in Action) error {
 	switch in.Action {
@@ -61,6 +82,19 @@ func founderAction(d *Data, u *User, in Action) error {
 		}
 		switch in.Kind {
 		case "grant":
+			from := time.Now().UTC()
+			if activeFounder(target) {
+				if target.Founder.Plan == "lifetime" && in.Plan != "lifetime" {
+					return errors.New("Retire d’abord le pack à vie pour changer sa durée.")
+				}
+				if target.Founder.ExpiresAt > from.Unix() {
+					from = time.Unix(target.Founder.ExpiresAt, 0).UTC()
+				}
+			}
+			expires, ok := founderExpiry(in.Plan, from)
+			if !ok {
+				return errors.New("Choisis un pack de 1 mois, 3 mois, 1 an ou à vie.")
+			}
 			if target.Founder.Number == 0 {
 				for _, player := range d.Users {
 					d.FounderSequence = max(d.FounderSequence, player.Founder.Number)
@@ -68,7 +102,7 @@ func founderAction(d *Data, u *User, in Action) error {
 				d.FounderSequence++
 				target.Founder = FounderPack{Number: d.FounderSequence, Since: now(), Title: "pioneer"}
 			}
-			target.Founder.Active = true
+			target.Founder.Active, target.Founder.Plan, target.Founder.ExpiresAt = true, in.Plan, expires
 		case "revoke":
 			target.Founder.Active = false
 		default:

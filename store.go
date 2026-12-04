@@ -72,6 +72,8 @@ type User struct {
 	Accounts     []Account         `json:"accounts"`
 	Avatar       string            `json:"avatar,omitempty"`
 	Banner       string            `json:"banner,omitempty"`
+	AvatarGIF    string            `json:"avatar_gif,omitempty"`
+	BannerGIF    string            `json:"banner_gif,omitempty"`
 	Game         Account           `json:"game"`
 	Live         bool              `json:"live"`
 	Ratings      map[string]Rating `json:"ratings"`
@@ -151,6 +153,21 @@ func openStore(path string) (*Store, error) {
 	}
 	if err != nil {
 		return nil, err
+	}
+	for key, messages := range s.d.Direct {
+		edge := s.d.Friends[key]
+		var previous int64
+		for i := range messages {
+			if messages[i].ID <= previous {
+				messages[i].ID = previous + 1
+				edge.ReadFrom = max(edge.ReadFrom, messages[i].ID)
+				edge.ReadTo = max(edge.ReadTo, messages[i].ID)
+			}
+			previous = messages[i].ID
+		}
+		if edge.Kind == "accepted" {
+			s.d.Friends[key] = edge
+		}
 	}
 	for _, u := range s.d.Users {
 		if len(u.Accounts) == 0 && u.Game.ID != "" {

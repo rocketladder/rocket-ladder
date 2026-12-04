@@ -55,10 +55,28 @@ func TestFriendsPrivateMessagesAndPresence(t *testing.T) {
 	}
 
 	action("Alice", "friend-request", "Basile", 200)
+	if got := call("Basile", "/api/social/inbox", "", 200); !strings.Contains(got, `"name":"Alice"`) {
+		t.Fatal(got)
+	}
 	action("Alice", "friend-accept", "Basile", 409)
 	action("Alice", "direct-message", "Basile", 409)
 	action("Basile", "friend-accept", "Alice", 200)
+	peer := fmt.Sprintf(`{"peer":%q,"active":true}`, users["Basile"])
+	call("Camille", "/api/social/typing", peer, 403)
+	call("Alice", "/api/social/typing", peer, 200)
+	call("Alice", "/api/presence", `{"game":""}`, 200)
+	if got := call("Basile", "/api/social?peer="+users["Alice"], "", 200); !strings.Contains(got, `"typing":true`) {
+		t.Fatal(got)
+	}
+	call("Alice", "/api/social/typing", fmt.Sprintf(`{"peer":%q}`, users["Basile"]), 200)
 	action("Alice", "direct-message", "Basile", 200)
+	if got := call("Basile", "/api/social/inbox", "", 200); !strings.Contains(got, `"unread":1`) {
+		t.Fatal(got)
+	}
+	call("Basile", "/api/action", fmt.Sprintf(`{"action":"direct-read","user":%q,"messageID":1}`, users["Alice"]), 200)
+	if got := call("Basile", "/api/social/inbox", "", 200); !strings.Contains(got, `"threads":[]`) {
+		t.Fatal(got)
+	}
 	if s := call("Basile", "/api/social?peer="+users["Alice"], "", 200); !strings.Contains(s, "Message réservé") {
 		t.Fatal(s)
 	}

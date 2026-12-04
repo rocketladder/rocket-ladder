@@ -27,33 +27,61 @@ func validStaffBadge(id string) bool {
 	}
 }
 
-func (a *API) claimOwner(d *Data, user *User, key string) error {
+func (a *API) canClaimDirection(d Data, user *User) bool {
 	for _, other := range d.Users {
 		if other.Role == "owner" {
-			return errors.New("Un fondateur est déjà configuré.")
+			return false
 		}
 	}
-	expected := os.Getenv("RL_OWNER_KEY")
-	if a.Local && expected == "" {
+	if a.Local && os.Getenv("RL_OWNER_KEY") == "" {
 		if user.Role != "staff" {
-			return errors.New("Seul le staff local existant peut devenir fondateur.")
+			return false
 		}
-		existing := 0
 		for _, other := range d.Users {
-			if other.Role == "staff" {
-				existing++
+			if other != user && other.Role == "staff" {
+				return false
 			}
 		}
-		if existing != 1 {
-			return errors.New("Cette base a plusieurs staffs. Récupère l’accès via l’hébergeur.")
-		}
-	} else {
-		if len(expected) < 16 || subtle.ConstantTimeCompare([]byte(key), []byte(expected)) != 1 {
-			return errors.New("Clé fondateur invalide ou non configurée.")
-		}
+		return true
+	}
+	return len(os.Getenv("RL_OWNER_KEY")) >= 16 && strings.TrimSpace(os.Getenv("RL_DIRECTION_ACCOUNT_ID")) == user.ID && user.ID != ""
+}
+
+func (a *API) claimOwner(d *Data, user *User, key string) error {
+	if !a.canClaimDirection(*d, user) {
+		return errors.New("L’activation Direction est indisponible pour ce compte.")
+	}
+	expected := os.Getenv("RL_OWNER_KEY")
+	if subtle.ConstantTimeCompare([]byte(key), []byte(expected)) != 1 {
+		return errors.New("Clé fondateur invalide.")
 	}
 	user.Role = "owner"
 	user.Title = "owner"
+	return nil
+}
+
+func setStaffAccess(d *Data, actor *User, in Action) error {
+	if actor.Role != "owner" {
+		return errors.New("Seule la Direction peut modifier les accès staff.")
+	}
+	target := d.Users[in.User]
+	if target == nil || target.Role == "owner" {
+		return errors.New("Ce rôle ne peut pas être modifié.")
+	}
+	switch in.Kind {
+	case "grant":
+		if target.Role != "player" && target.Role != "staff" {
+			return errors.New("Ce compte dispose déjà d’un accès administrateur.")
+		}
+		target.Role = "staff"
+	case "revoke":
+		if target.Role != "staff" {
+			return errors.New("Ce compte n’a pas un accès staff simple.")
+		}
+		target.Role = "player"
+	default:
+		return errors.New("Accès staff invalide.")
+	}
 	return nil
 }
 

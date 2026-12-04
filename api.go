@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"image/gif"
 	"math"
 	"net"
 	"net/http"
@@ -149,6 +150,8 @@ func (a *API) route(m *http.ServeMux) {
 	m.HandleFunc("POST /api/action", a.action)
 	m.HandleFunc("GET /api/social", a.social)
 	m.HandleFunc("GET /api/social/profile", a.publicProfile)
+	m.HandleFunc("GET /api/social/inbox", a.inbox)
+	m.HandleFunc("POST /api/social/typing", a.typing)
 	m.HandleFunc("POST /api/presence", a.heartbeat)
 }
 func (a *API) login(w http.ResponseWriter, r *http.Request) {
@@ -355,10 +358,17 @@ func (a *API) dashboard(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		paymentURL := ""
+		payments := map[string]string{}
 		if !a.Local {
-			paymentURL = paypalLink()
+			paymentURL = paypalLink("RL_PAYPAL_URL")
+			for plan, key := range map[string]string{"1m": "RL_PAYPAL_1M_URL", "3m": "RL_PAYPAL_3M_URL", "1y": "RL_PAYPAL_1Y_URL"} {
+				payments[plan] = paypalLink(key)
+				if payments[plan] == "" {
+					payments[plan] = paymentURL
+				}
+			}
 		}
-		result = map[string]any{"paypal_url": paymentURL, "season_start": since, "season_recap": map[string]int{"wins": seasonWins, "played": seasonPlayed, "best_elo": seasonBest}, "chat_founders": founders, "chat_staff": chatStaff, "theme": d.Theme, "league_history": history, "disputes": disputes, "profile": map[string]any{"id": id, "name": u.Name, "role": u.Role, "title": u.Title, "staff_badges": staffBadges(u), "founder": u.Founder, "game": u.Game, "accounts": u.Accounts, "verified_accounts": verified, "avatar": u.Avatar, "banner": u.Banner, "live": u.Live, "ratings": u.Ratings},
+		result = map[string]any{"paypal_url": paymentURL, "pack_payments": payments, "season_start": since, "season_recap": map[string]int{"wins": seasonWins, "played": seasonPlayed, "best_elo": seasonBest}, "chat_founders": founders, "chat_staff": chatStaff, "theme": d.Theme, "league_history": history, "disputes": disputes, "profile": map[string]any{"can_claim_direction": a.canClaimDirection(d, u), "id": id, "name": u.Name, "role": u.Role, "title": u.Title, "staff_badges": staffBadges(u), "founder": founderView(u), "game": u.Game, "accounts": u.Accounts, "verified_accounts": verified, "avatar": effectiveAvatar(u), "banner": effectiveBanner(u), "live": u.Live, "ratings": u.Ratings},
 			"modes": modes, "counts": counts, "queue": waiting, "leaderboards": ladder, "match": current,
 			"history": u.Performances, "progress": u.Progress, "messages": d.Messages, "live_players": rooms}
 	})
@@ -367,10 +377,11 @@ func (a *API) dashboard(w http.ResponseWriter, r *http.Request) {
 
 type Action struct {
 	Action, Mode, Name, Platform, ID, Handle, Text, Kind, Key, User string
-	Avatar, Banner, Reply, Title                                    string
+	Avatar, Banner, Reply, Title, Plan                              string
 	Evidence                                                        GameEvidence
 	Live                                                            bool
 	Blue, Orange                                                    int
+	MessageID                                                       int64
 	Performance                                                     Performance
 	LiveData                                                        LiveData
 }
@@ -387,6 +398,10 @@ func (a *API) action(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &in) {
 		return
 	}
+	if (in.Action == "claim-owner" || in.Action == "staff-access-key") && !a.authThrottle(r) {
+		problem(w, 429, "Attends avant de réessayer.")
+		return
+	}
 	var resetCode string
 	err := a.Store.change(func(d *Data) error {
 		u := d.Users[id]
@@ -395,7 +410,7 @@ func (a *API) action(w http.ResponseWriter, r *http.Request) {
 			return errors.New("Session expirée.")
 		}
 		switch in.Action {
-		case "social-privacy", "friend-request", "friend-accept", "friend-remove", "friend-block", "friend-unblock", "direct-message":
+		case "social-privacy", "friend-request", "friend-accept", "friend-remove", "friend-block", "friend-unblock", "direct-message", "direct-read":
 			return socialAction(d, u, in)
 		case "logout":
 			removeQueue(d, id)
@@ -465,13 +480,27 @@ func (a *API) action(w http.ResponseWriter, r *http.Request) {
 			default:
 				return errors.New("Image inconnue.")
 			}
+			if strings.HasPrefix(item, gifPrefix) {
+				if !activeFounder(u) {
+					return errors.New("Les GIF sont réservés au Pack Fondateur actif.")
+				}
+				if !validProfileGIF(item, in.Kind) {
+					return errors.New("GIF invalide ou trop volumineux (300 Ko maximum).")
+				}
+				if in.Kind == "avatar" {
+					u.AvatarGIF = item
+				} else {
+					u.BannerGIF = item
+				}
+				return nil
+			}
 			if !validProfileImage(item, in.Kind) {
 				return errors.New("Image trop volumineuse ou format incorrect.")
 			}
 			if in.Kind == "avatar" {
-				u.Avatar = item
+				u.Avatar, u.AvatarGIF = item, ""
 			} else {
-				u.Banner = item
+				u.Banner, u.BannerGIF = item, ""
 			}
 		case "game-evidence":
 			return observeRanked(d, id, in.ID, in.Evidence)
@@ -582,13 +611,19 @@ func (a *API) action(w http.ResponseWriter, r *http.Request) {
 		case "founder-access", "appointment-admin", "founder-style", "founder-clip", "founder-event":
 			return founderAction(d, u, in)
 		case "admin":
+			return errors.New("Les accès staff sont attribués par la Direction.")
+		case "staff-access":
+			return setStaffAccess(d, u, in)
+		case "staff-access-key":
+			if u.Role != "owner" {
+				return errors.New("Seule la Direction peut utiliser la clé staff.")
+			}
 			key := os.Getenv("RL_STAFF_KEY")
 			if len(key) < 16 || subtle.ConstantTimeCompare([]byte(key), []byte(in.Key)) != 1 {
-				return errors.New("Clé staff invalide.")
+				return errors.New("Clé de l’hébergeur invalide ou non configurée.")
 			}
-			if !canManagePack(u.Role) {
-				u.Role = "staff"
-			}
+			in.Kind = "grant"
+			return setStaffAccess(d, u, in)
 		case "claim-owner":
 			if err := a.claimOwner(d, u, in.Key); err != nil {
 				return err
@@ -834,4 +869,41 @@ func validProfileImage(image, kind string) bool {
 	}
 	raw, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(image, prefix))
 	return err == nil && len(raw) > 4 && bytes.Equal(raw[:3], []byte{0xff, 0xd8, 0xff}) && bytes.Equal(raw[len(raw)-2:], []byte{0xff, 0xd9})
+}
+
+const gifPrefix = "data:image/gif;base64,"
+
+func validProfileGIF(item, kind string) bool {
+	encoded, ok := strings.CutPrefix(item, gifPrefix)
+	if !ok || len(encoded) > base64.StdEncoding.EncodedLen(300*1024) {
+		return false
+	}
+	raw, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil || len(raw) < 14 || len(raw) > 300*1024 || raw[len(raw)-1] != 0x3b {
+		return false
+	}
+	cfg, err := gif.DecodeConfig(bytes.NewReader(raw))
+	width, height := 1600, 900
+	if kind == "avatar" {
+		width, height = 512, 512
+	}
+	if err != nil || cfg.Width < 1 || cfg.Height < 1 || cfg.Width > width || cfg.Height > height {
+		return false
+	}
+	_, err = gif.Decode(bytes.NewReader(raw))
+	return err == nil
+}
+
+func effectiveAvatar(u *User) string {
+	if activeFounder(u) && u.AvatarGIF != "" {
+		return u.AvatarGIF
+	}
+	return u.Avatar
+}
+
+func effectiveBanner(u *User) string {
+	if activeFounder(u) && u.BannerGIF != "" {
+		return u.BannerGIF
+	}
+	return u.Banner
 }

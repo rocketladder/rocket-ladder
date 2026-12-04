@@ -13,3 +13,19 @@ L’identifiant Rocket Ladder est visible dans Profil et dans les résultats de 
 ## Mise à jour Railway
 
 Placer le contenu du projet directement à la racine du dépôt. Le Dockerfile est à côté de go.mod. Déployer ce commit sur le service Railway existant en conservant le volume /data et la configuration du domaine. Une fois le serveur actif, publier le nouveau .exe dans la release v1.0.19 et conserver Rocket-Ladder-Serveur.json parmi les fichiers de la release.
+
+## Accès staff et Direction
+
+La Direction correspond au compte titulaire du rôle interne owner. Dans Modération → Gestion des comptes, rechercher le membre par son ID puis cliquer sur Donner l’accès staff ou Retirer l’accès staff. Le rôle Administrateur se gère depuis les commandes existantes. Les badges restent des éléments d’affichage.
+
+Dans Profil, Ctrl + Alt + Maj + D affiche ou masque le formulaire d’activation par clé. Pour la Direction existante, saisir l’identifiant du compte cible et la valeur de RL_STAFF_KEY si une activation par clé est nécessaire. Le formulaire ne récupère aucune valeur de clé auprès du serveur.
+
+Pour l’installation du premier compte Direction sur Railway, configurer RL_DIRECTION_ACCOUNT_ID avec l’identifiant Rocket Ladder de ce compte et RL_OWNER_KEY avec sa clé d’activation. Une fois les variables déployées, le même raccourci affiche le formulaire fondateur sur ce compte désigné. Cette activation se ferme après la nomination de la Direction.
+
+## Durées du Pack Fondateur
+
+Dans Modération → Gestion des comptes, un administrateur ou la Direction choisit 1 mois, 3 mois, 1 an ou à vie. Attribuer une durée payante à un pack temporaire actif prolonge sa date actuelle. Le bouton Retirer le pack désactive immédiatement les avantages. Les anciens packs actifs sans date restent valides jusqu’à une modification par l’équipe.
+
+Le joueur peut payer ou renouveler sur PayPal, puis l’équipe valide manuellement la durée. Configure les liens facultatifs RL_PAYPAL_1M_URL, RL_PAYPAL_3M_URL et RL_PAYPAL_1Y_URL dans Railway. RL_PAYPAL_URL sert de lien de secours pour les trois durées. Le pack à vie est attribué uniquement depuis le panneau staff et n’a pas de bouton de paiement.
+
+Les animations GIF sont réservées au pack actif. Limite de 300 Ko par image, 512 × 512 pour l’avatar et 1600 × 900 pour la bannière. À l’expiration ou au retrait, le profil réaffiche ses images fixes et les avantages sont masqués. Les personnalisations premium sont conservées pour une éventuelle réactivation.

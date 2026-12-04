@@ -47,6 +47,13 @@ type Desktop struct {
 }
 type Credentials struct{ URL, Token string }
 
+type serviceError struct {
+	status  int
+	message string
+}
+
+func (e *serviceError) Error() string { return e.message }
+
 var netClient = &http.Client{Timeout: 14 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
 func (d *Desktop) URL(raw string) (string, error) {
@@ -99,7 +106,7 @@ func (d *Desktop) request(ctx context.Context, base, path, token string, data an
 		if p.Error == "" {
 			p.Error = "Requête refusée par le service."
 		}
-		return nil, errors.New(p.Error)
+		return nil, &serviceError{status: res.StatusCode, message: p.Error}
 	}
 	if !json.Valid(raw) {
 		return nil, errors.New("Réponse Rocket Ladder invalide.")
@@ -274,7 +281,18 @@ func (d *Desktop) saveFounderCard(encoded string) (string, error) {
 }
 
 func (d *Desktop) dashboard() (json.RawMessage, error) {
+	d.mu.Lock()
+	session := d.Session
+	d.mu.Unlock()
 	data, err := d.sessionRequest("dashboard", nil)
+	var rejection *serviceError
+	if errors.As(err, &rejection) && rejection.status == http.StatusUnauthorized {
+		d.mu.Lock()
+		if d.Session == session {
+			d.clearSessionLocked()
+		}
+		d.mu.Unlock()
+	}
 	if err == nil {
 		var summary struct {
 			Profile struct {
@@ -338,13 +356,17 @@ func (d *Desktop) logout() bool {
 	_, _ = d.sessionRequest("action", Action{Action: "logout"})
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	d.clearSessionLocked()
+	return true
+}
+
+func (d *Desktop) clearSessionLocked() {
 	d.Session = Credentials{}
 	d.account = Account{}
 	d.detectionMessage = ""
 	d.live = false
 	d.rankedMatch = ""
 	_ = os.Remove(d.file)
-	return true
 }
 func protect(input []byte, encrypt bool) ([]byte, error) {
 	if len(input) == 0 {
@@ -478,7 +500,12 @@ func main() {
 			_ = json.Unmarshal(plain, &d.Session)
 		}
 	}
-	d.findCommunity()
+	if origin, err := communityOrigin(d.Session.URL); err == nil && len(d.Session.Token) == 43 {
+		d.Session.URL = origin
+		d.community = origin
+	} else {
+		d.findCommunity()
+	}
 	clips := newRecorder(root)
 	defer clips.stop()
 	hotkeySave = clips.captureHotkey
@@ -497,6 +524,10 @@ func main() {
 		},
 		"ladderSocial": func(query, peer string) (json.RawMessage, error) {
 			return d.sessionRequest("social?q="+url.QueryEscape(query)+"&peer="+url.QueryEscape(peer), nil)
+		},
+		"ladderInbox": func() (json.RawMessage, error) { return d.sessionRequest("social/inbox", nil) },
+		"ladderTyping": func(peer string, active bool) (json.RawMessage, error) {
+			return d.sessionRequest("social/typing", map[string]any{"peer": peer, "active": active})
 		},
 		"ladderPresence": func() (json.RawMessage, error) {
 			status := ""

@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 124">
+<defs><linearGradient id="veil" x2="0" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#fff"/><stop offset=".64" stop-color="#c1bcff"/><stop offset="1" stop-color="#8f8dff" stop-opacity=".38"/></linearGradient></defs>
+<path d="M26 56C26 27 38 11 55 11s30 17 30 43l17 16-17 4v32q-10 17-20 2-6-10-14 4-9 12-17-1-7-11-17 2l6-40-18-3z" fill="url(#veil)" stroke="#eeeaff" stroke-width="2.5" stroke-linejoin="round"/>
+<path d="M37 50q5-10 11-2m15 0q5-7 11 1" stroke="#fff" fill="none" stroke-width="2.5" opacity=".75"/>
+<ellipse cx="43" cy="56" rx="4" ry="7" fill="#28274f"/><ellipse cx="67" cy="55" rx="4" ry="7" fill="#28274f"/><ellipse cx="55" cy="72" rx="4.5" ry="6" fill="#5a427c"/>
+<path d="M32 68h5m35 0h5" stroke="#ffaeda" stroke-width="3" stroke-linecap="round"/>
+</svg>

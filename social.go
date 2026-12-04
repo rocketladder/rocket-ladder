@@ -8,20 +8,24 @@ import (
 )
 
 type Friendship struct {
-	From string
-	To   string
-	Kind string
+	From             string
+	To               string
+	Kind             string
+	ReadFrom, ReadTo int64
 }
 
 type DirectMessage struct {
+	ID   int64  `json:"id"`
 	From string `json:"from"`
 	Text string `json:"text"`
 	At   int64  `json:"at"`
 }
 
 type MemberPresence struct {
-	Game string
-	At   int64
+	Game        string
+	At          int64
+	TypingTo    string
+	TypingUntil int64
 }
 
 func friendPair(a, b string) string {
@@ -55,11 +59,24 @@ func (a *API) social(w http.ResponseWriter, r *http.Request) {
 	a.Store.read(func(d Data) {
 		if peer != "" {
 			key := friendPair(id, peer)
-			if peer == id || d.Friends[key].Kind != "accepted" {
+			edge := d.Friends[key]
+			if peer == id || edge.Kind != "accepted" {
 				allowed = false
 				return
 			}
 			result["messages"] = d.Direct[key]
+			result["read"] = edge.ReadTo
+			if edge.From == id {
+				result["read"] = edge.ReadFrom
+			}
+			if other := d.Users[peer]; other != nil {
+				result["avatar"] = effectiveAvatar(other)
+				result["name"] = other.Name
+			}
+			a.presenceMu.Lock()
+			p := a.presence[peer]
+			result["typing"] = p.TypingTo == id && p.TypingUntil > now()
+			a.presenceMu.Unlock()
 			return
 		}
 		friends, incoming, outgoing, blocked, results := []map[string]any{}, []PublicUser{}, []PublicUser{}, []PublicUser{}, []PublicUser{}
@@ -149,7 +166,9 @@ func (a *API) heartbeat(w http.ResponseWriter, r *http.Request) {
 		}
 		a.presenceCleanup = current
 	}
-	a.presence[id] = MemberPresence{Game: in.Game, At: current}
+	p := a.presence[id]
+	p.Game, p.At = in.Game, current
+	a.presence[id] = p
 	a.presenceMu.Unlock()
 	response(w, map[string]bool{"ok": true})
 }
@@ -208,6 +227,20 @@ func socialAction(d *Data, u *User, in Action) error {
 			return errors.New("Aucun blocage à retirer.")
 		}
 		delete(d.Friends, key)
+	case "direct-read":
+		if edge.Kind != "accepted" {
+			return errors.New("Cette conversation est réservée aux amis.")
+		}
+		history := d.Direct[key]
+		if len(history) == 0 || in.MessageID <= 0 || in.MessageID > history[len(history)-1].ID {
+			return errors.New("Ce message est introuvable.")
+		}
+		if edge.From == u.ID {
+			edge.ReadFrom = max(edge.ReadFrom, in.MessageID)
+		} else {
+			edge.ReadTo = max(edge.ReadTo, in.MessageID)
+		}
+		d.Friends[key] = edge
 	case "direct-message":
 		if edge.Kind != "accepted" {
 			return errors.New("Seuls les amis peuvent s’envoyer des messages.")
@@ -226,7 +259,11 @@ func socialAction(d *Data, u *User, in Action) error {
 		if d.Direct == nil {
 			d.Direct = make(map[string][]DirectMessage)
 		}
-		history = append(history, DirectMessage{From: u.ID, Text: text, At: now()})
+		nextID := int64(1)
+		if len(history) != 0 {
+			nextID = history[len(history)-1].ID + 1
+		}
+		history = append(history, DirectMessage{ID: nextID, From: u.ID, Text: text, At: now()})
 		if len(history) > 200 {
 			history = history[len(history)-200:]
 		}
@@ -259,14 +296,15 @@ func (a *API) publicProfile(w http.ResponseWriter, r *http.Request) {
 		case "accepted":
 			relation = "friend"
 		}
-		active := u.Founder.Active
+		active := activeFounder(u)
 		founderTitle := ""
 		if active {
 			founderTitle = u.Founder.Title
 		}
-		result = map[string]any{"user": public(u), "avatar": u.Avatar, "banner": u.Banner,
+		result = map[string]any{"user": public(u), "avatar": effectiveAvatar(u), "banner": effectiveBanner(u),
 			"ratings": u.Ratings, "relation": relation, "founder_title": founderTitle}
 		if active {
+			result["pack_expires_at"] = u.Founder.ExpiresAt
 			result["avatar_style"] = u.Founder.Avatar
 			result["banner_style"] = u.Founder.Banner
 		}
