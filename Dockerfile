@@ -1,8 +1,8 @@
 FROM golang:1.25.5 AS build
 WORKDIR /src
-COPY sources/go.mod sources/go.sum ./
+COPY go.mod go.sum ./
 RUN go mod download
-COPY sources/ ./
+COPY . ./
 RUN CGO_ENABLED=0 go build -buildvcs=false -trimpath -ldflags="-s -w" -o /ladder . && mkdir -p /state && touch /state/.keep
 
 FROM gcr.io/distroless/static-debian12:nonroot
