@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-func TestDirectionControlsStaffAccess(t *testing.T) {
+func TestAdministrationAndDirectionControlStaffAccess(t *testing.T) {
 	t.Setenv("RL_STAFF_KEY", "a-test-hosting-key")
 	store, err := openStore(filepath.Join(t.TempDir(), "direction.json"))
 	if err != nil {
@@ -43,7 +43,9 @@ func TestDirectionControlsStaffAccess(t *testing.T) {
 		}
 	}
 	grant := `{"action":"staff-access","user":"player","kind":"grant"}`
-	call("admin", grant, 409)
+	call("admin", grant, 200)
+	call("admin", `{"action":"staff-access","user":"player","kind":"admin"}`, 409)
+	call("admin", `{"action":"staff-access","user":"owner","kind":"revoke"}`, 409)
 	call("staff", grant, 409)
 	call("player", `{"action":"admin","key":"a-test-hosting-key"}`, 409)
 	keyed := `{"action":"staff-access-key","user":"player","key":"a-test-hosting-key"}`

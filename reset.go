@@ -16,18 +16,7 @@ type PasswordReset struct {
 }
 
 func canResetAccount(actor, target *User) bool {
-	if actor == nil || target == nil || actor.ID == target.ID {
-		return false
-	}
-	switch actor.Role {
-	case "owner":
-		return target.Role != "owner"
-	case "admin":
-		return target.Role == "player" || target.Role == "staff"
-	case "staff":
-		return target.Role == "player"
-	}
-	return false
+	return actor != nil && canManagePack(actor.Role) && mayManage(actor, target)
 }
 
 func startStaffReset(d *Data, actor, target *User, at int64) (string, error) {

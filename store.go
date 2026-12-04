@@ -60,12 +60,17 @@ type Point struct {
 	Elo  int    `json:"elo"`
 }
 type User struct {
+	BanUntil     int64             `json:"ban_until,omitempty"`
+	BanReason    string            `json:"ban_reason,omitempty"`
+	MuteUntil    int64             `json:"mute_until,omitempty"`
+	StaffNotices []StaffNotice     `json:"staff_notices,omitempty"`
 	ShareGame    bool              `json:"share_game,omitempty"`
 	StaffBadge   string            `json:"staff_badge,omitempty"`
 	Founder      FounderPack       `json:"founder"`
 	ID           string            `json:"id"`
 	Name         string            `json:"name"`
 	Title        string            `json:"title,omitempty"`
+	CustomTitle  string            `json:"custom_title,omitempty"`
 	Email        string            `json:"email"`
 	Password     string            `json:"password"`
 	Role         string            `json:"role"`
@@ -124,6 +129,7 @@ type LiveData struct {
 	Mode  string `json:"mode"`
 }
 type Data struct {
+	Tickets         map[string]*SupportTicket
 	PasswordResets  map[string]PasswordReset
 	Friends         map[string]Friendship
 	Direct          map[string][]DirectMessage

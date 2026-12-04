@@ -267,6 +267,9 @@ func (a *API) saveProvider(provider, subject, name, email, linkUser string) (str
 			d.Users[person.ID] = person
 			uid = person.ID
 		}
+		if banned(d.Users[uid]) {
+			return errors.New("Ce compte est banni.")
+		}
 		if provider == "epic" || provider == "steam" {
 			if name == "" {
 				name = d.Users[uid].Name

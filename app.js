@@ -65,10 +65,16 @@ function chart(rows,field,label){
  </svg>`;
 }
 const titles={"beta-tester":"Bêta testeur"};
-const modRole=()=>["staff","admin","owner"].includes(state?.profile.role);
+const roles={owner:"Direction",admin:"Administrateur",staff:"Modérateur",support:"Assistance technique",player:"Joueur"};
+const roleRank={owner:4,admin:3,staff:2,support:1,player:0};
+const modRole=()=>roleRank[state?.profile.role]>=2;
+const supportRole=()=>roleRank[state?.profile.role]>=1;
+const lowerRole=user=>user.id!==state.profile.id&&roleRank[state.profile.role]>roleRank[user.role];
+const sanctions={ban:"Bannissement",unban:"Débannissement",mute:"Mise en sourdine",unmute:"Fin de la sourdine",warning:"Avertissement"};
 const staffLabels={direction:"Direction",administrator:"Administrateur",developer:"Développeur",support:"Assistance technique",moderation:"Modération"};
 const staffBadges=items=>list(items).filter(id=>Object.hasOwn(staffLabels,id)).map(id=>`<span class="staff-label staff-label-${id}">${staffLabels[id]}</span>`).join("");
 
+const customTitleBadge=title=>title?`<span class="staff-title">${esc(title)}</span>`:"";
 const titleBadge=title=>Object.hasOwn(titles,title)?`<span class="staff-title title-${title}">${titles[title]}</span>`:"";
 let ownerQuery="",ownerMatches=[],staffResetResult=null;
 function detectionText(){
@@ -383,7 +389,7 @@ async function openPublicProfile(id){
 function publicProfile(){
  if(!playerCard){page=profileFrom;render();return;}
  const p=playerCard,u=p.user,avatar=profileImage(p.avatar),banner=profileImage(p.banner);
- const title=titleBadge(u.title), packTitle=p.founder_title==="pioneer"?packTitles.pioneer:"";
+ const title=titleBadge(u.title)+customTitleBadge(u.custom_title), packTitle=p.founder_title==="pioneer"?packTitles.pioneer:"";
  const commands=p.relation==="friend"?socialButton("Écrire un message","public-message",u):
   p.relation==="incoming"?socialButton("Accepter la demande","public-accept",u):
   p.relation==="outgoing"?'<span class="chip">Demande envoyée</span>':socialButton("Ajouter en ami","public-request",u);
@@ -705,10 +711,11 @@ async function founderCard(kind,id){
 }
 function profile(){
  const p=state.profile,g=p.game||{},needsAccount=!g.id;
+ const notices=list(p.staff_notices).slice(-8).reverse();
  const avatar=profileImage(!packActive()&&p.avatar?.startsWith("data:image/gif;")?"":p.avatar);
  const banner=profileImage(!packActive()&&p.banner?.startsWith("data:image/gif;")?"":p.banner);
  const f=packActive()?p.founder:{};
- const title=titleBadge(p.title), premiumTitle=f.title==="pioneer"?packTitles.pioneer:"";
+ const title=titleBadge(p.title)+customTitleBadge(p.custom_title), premiumTitle=f.title==="pioneer"?packTitles.pioneer:"";
  view.innerHTML=`<div class="pack-profile-page">
  <section class="profile-hero pack-banner" data-pack-style="${esc(f.banner||"")}">${banner?`<img class="profile-banner" src="${banner}" alt="">`:""}
  <div class="pack-banner-corners" aria-hidden="true">${["tl","tr","bl","br"].map(pos=>decorMark(f.banner,`pack-banner-motif pos-${pos}`)).join("")}</div>
@@ -721,6 +728,9 @@ function profile(){
  ${title||premiumTitle?`<div class="profile-titles"><span class="profile-titles-label">Titre</span>${title}${premiumTitle?`<span class="staff-title pack-title">${esc(premiumTitle)}</span>`:""}</div>`:""}</div></div></section>
  <div class="grid two section"><div class="form">
  ${founderPanel(p)}
+ ${notices.length?`<section class="panel form"><h2>Notifications de modération</h2>
+ ${p.mute_until>Date.now()/1000?`<p class="warn">Muet jusqu’au ${esc(clock(p.mute_until))}</p>`:""}
+ ${notices.map(n=>`<div><strong>${esc(sanctions[n.kind])}</strong> · <small>${esc(clock(n.at))}</small><p class="sub">${esc(n.reason)}</p></div>`).join("")}</section>`:""}
  <form id="profile" class="panel form"><h2>Profil public</h2>
  <label>Pseudo<input name="name" minlength="2" maxlength="24" value="${esc(p.name)}" required></label>
  <label class="check"><input type="checkbox" name="live" ${p.live?"checked":""}>Partager mes performances en cours</label>
@@ -728,10 +738,10 @@ function profile(){
  <section class="panel form"><h2>Photo et bannière</h2>
  <label>Photo de profil<input type="file" id="avatar-file" accept="image/png,image/jpeg,image/webp${packActive()?",image/gif,.gif":""}"></label>
  <label>Bannière<input type="file" id="banner-file" accept="image/png,image/jpeg,image/webp${packActive()?",image/gif,.gif":""}"></label>
- ${packActive()?'<p class="muted">GIF premium · 300 Ko max. Avatar jusqu’à 512 × 512 et bannière jusqu’à 1600 × 900.</p>':""}
+ ${packActive()?'<p class="muted">GIF premium · avatar jusqu’à 2 Mo et 1024 × 1024 · bannière jusqu’à 4 Mo et 2560 × 1440.</p>':""}
  <div class="row">${avatar?button("Retirer la photo","clear-avatar"):""}${banner?button("Retirer la bannière","clear-banner"):""}</div></section>
  <section class="panel form"><h2>Session</h2>${button("Déconnecter mon compte","logout")}
- ${p.role==="owner"?'<p class="sub">Accès Direction actif.</p>':modRole()?'<p class="sub">Accès staff actif.</p>':""}
+ ${p.role==="owner"?'<p class="sub">Accès Direction actif.</p>':supportRole()?`<p class="sub">${esc(roles[p.role])}</p>`:""}
  <div id="direction-tools" hidden></div></section>
  </div><div class="form">
  <section class="panel form"><h2>Comptes de jeu</h2>
@@ -756,7 +766,8 @@ async function uploadMedia(file,kind){
  try{
   if(file.type==="image/gif"||/\.gif$/i.test(file.name)){
    if(!packActive()){notify("Les GIF sont réservés au Pack Fondateur actif.");return;}
-   if(file.size>300*1024){notify("Choisis un GIF de 300 Ko maximum.");return;}
+   const limit=kind==="avatar"?2:4;
+   if(file.size>limit*1024*1024){notify(`Choisis un GIF de ${limit} Mo maximum.`);return;}
    const encoded=await new Promise((resolve,reject)=>{
     const reader=new FileReader();
     reader.onload=()=>resolve(String(reader.result).replace(/^data:[^,]+,/,"data:image/gif;base64,"));
@@ -792,32 +803,53 @@ document.addEventListener("keydown",event=>{
    <button class="button">Activer la Direction</button></form>`;
  if(!panel.hidden)panel.querySelector("input")?.focus();
 });
-function canResetPlayer(user){
- const role=state.profile.role;
- if(user.id===state.profile.id||user.role==="owner")return false;
- return role==="owner"||(role==="admin"&&["staff","player"].includes(user.role))||(role==="staff"&&user.role==="player");
+function canResetPlayer(user){return packManager()&&lowerRole(user);}
+function staffAccountTools(user){
+ if(!lowerRole(user))return "";
+ const dates=[user.ban_until?user.ban_until===-1?"Banni définitivement":user.ban_until>Date.now()/1000?`Banni jusqu’au ${clock(user.ban_until)}`:"":"",user.mute_until>Date.now()/1000?`Muet jusqu’au ${clock(user.mute_until)}`:""].filter(Boolean);
+ const notices=list(user.notices).slice(-5).reverse();
+ return `<details class="staff-tools"><summary>Sanctions et historique</summary>
+ ${dates.length?`<p class="warn">${esc(dates.join(" · "))}</p>`:""}
+ <form class="staff-sanction form" data-id="${esc(user.id)}">
+ <div class="row"><label>Action<select name="kind">${packOpts(sanctions,"warning")}</select></label>
+ <label>Durée en minutes<input name="minutes" type="number" min="0" max="525600" value="60" required></label></div>
+ <label>Motif<input name="text" maxlength="300" required></label>
+ <small class="muted">0 minute correspond à un bannissement permanent.</small>
+ <div><button class="button">Appliquer</button></div></form>
+ ${notices.map(n=>`<p class="sub"><strong>${esc(sanctions[n.kind])}</strong> · ${esc(clock(n.at))} · ${esc(n.reason)}</p>`).join("")}
+ </details>${packManager()?`<details class="staff-tools"><summary>Gérer le profil et le rôle</summary>
+ <form class="staff-role row" data-id="${esc(user.id)}"><label>Rôle<select name="kind">
+ ${Object.entries(roles).filter(([role])=>roleRank[role]<roleRank[state.profile.role]).map(([role,label])=>opt(role,label,user.role===role)).join("")}
+ </select></label><button class="button">Enregistrer le rôle</button></form>
+ <form class="staff-profile row" data-id="${esc(user.id)}"><label>Nouveau pseudo<input name="name" value="${esc(user.name)}" minlength="2" maxlength="24" required></label>
+ <button class="button">Renommer</button></form>
+ <div class="row">${socialButton("Retirer l’avatar","staff-clear-avatar",user)}${socialButton("Retirer la bannière","staff-clear-banner",user)}</div>
+ </details>`:""}`;
 }
 function ownerNames(){
  const box=$("owner-results");
  if(!box)return;
- box.innerHTML=ownerMatches.length?ownerMatches.map(user=>`<div class="form section"><div class="row"><strong>${esc(user.name)}</strong> ${staffBadges(user.staff_badges)} ${titleBadge(user.title)} ${packBadge(user.founder)}
+ box.innerHTML=ownerMatches.length?ownerMatches.map(user=>`<div class="form section"><div class="row"><strong>${esc(user.name)}</strong> ${staffBadges(user.staff_badges)} ${titleBadge(user.title)} ${customTitleBadge(user.custom_title)} ${packBadge(user.founder)}
  ${packManager()&&user.founder?packButton("Retirer le pack","pack-revoke",user.id):""}
- ${state.profile.role==="owner"&&user.role!=="owner"?packButton(user.role==="admin"?"Retirer Administrateur":"Nommer Administrateur","pack-admin",user.id):""}
- ${state.profile.role==="owner"&&["player","staff"].includes(user.role)?packButton(user.role==="staff"?"Retirer l’accès staff":"Donner l’accès staff","staff-access",user.id):""}</div>
- <p class="sub">ID Rocket Ladder <code>${esc(user.id)}</code></p>
+ </div>
+ <p class="sub">${esc(roles[user.role]||"Joueur")} · ID <code>${esc(user.id)}</code></p>
+ ${staffAccountTools(user)}
  ${packManager()?`<form class="pack-grant row" data-id="${esc(user.id)}">
  <label>Durée<select name="plan">${packOpts(allPackPlans,"1m")}</select></label>
  <button class="button">${user.founder?"Prolonger le pack":"Activer le pack"}</button></form>`:""}
  ${canResetPlayer(user)?socialButton("Créer un code de réinitialisation","staff-reset",user):""}
  ${staffResetResult?.id===user.id&&staffResetResult.issuer===state.profile.id?`<label>Code privé · expire après 15 minutes<input readonly value="${esc(staffResetResult.code)}"></label><p class="muted">Remets le code et son identifiant au joueur après avoir vérifié son identité.</p>`:""}
- ${state.profile.role==="owner"?`<form class="title-form row" data-id="${esc(user.id)}">
+ ${packManager()&&lowerRole(user)?`<form class="title-form row" data-id="${esc(user.id)}">
  <select name="title" aria-label="Titre de ${esc(user.name)}" class="compact-select">
  ${opt("","Aucun titre",!user.title)}${Object.entries(titles).map(([id,label])=>opt(id,label,user.title===id)).join("")}
  </select><button class="button primary">Attribuer le titre</button></form>
+ <form class="custom-title-form row" data-id="${esc(user.id)}">
+ <label>Titre personnalisé<input name="title" maxlength="40" value="${esc(user.custom_title||"")}" placeholder="Vide pour le retirer"></label>
+ <button class="button">Enregistrer le titre</button></form>
  <form class="staff-badge row" data-id="${esc(user.id)}">
  <label>Badge staff<select name="kind" class="compact-select">
  ${opt("","Aucun badge",!user.staff_badge)}
- ${Object.entries(staffLabels).map(([id,label])=>opt(id,label,user.staff_badge===id)).join("")}
+ ${Object.entries(staffLabels).filter(([id])=>state.profile.role==="owner"||!["direction","administrator"].includes(id)).map(([id,label])=>opt(id,label,user.staff_badge===id)).join("")}
  </select></label><button class="button">Enregistrer le badge</button></form>`:""}</div>`).join(""):'<p class="muted">Recherche un pseudo ou un identifiant pour afficher les comptes.</p>';
 }
 async function ownerSearch(){
@@ -825,10 +857,10 @@ async function ownerSearch(){
  catch(e){notify(e);}
 }
 function staff(){
- view.innerHTML=`${heading("Modération","Thèmes de la communauté et litiges en cours.")}
- <form id="staff-theme" class="panel form section"><h2>Thème événementiel</h2>
+ view.innerHTML=`${heading("Modération","Gère les comptes, les sanctions et les litiges.")}
+ ${packManager()?`<form id="staff-theme" class="panel form section"><h2>Thème événementiel</h2>
  <div class="row"><label>Thème de la communauté <select name="kind">${Object.entries(themes).map(([v,n])=>opt(v,n,(state.theme||"normal")===v)).join("")}</select></label>
- <button class="button primary">Appliquer</button></div></form>
+ <button class="button primary">Appliquer</button></div></form>`:""}
  <section class="panel form section"><h2>Gestion des comptes</h2>
  <form id="owner-search" class="row"><input name="query" placeholder="Pseudo ou identifiant Rocket Ladder" value="${esc(ownerQuery)}" maxlength="70">
  <button class="button">Rechercher</button></form><div id="owner-results"></div></section>
@@ -852,9 +884,9 @@ function render(){
   }else login();
   return;
  }
- if(!state.profile.game?.id && !["overview","profile","friends","publicProfile"].includes(page) && !(page==="staff" && modRole())){page="profile";}
+ if(!state.profile.game?.id && !["overview","profile","friends","publicProfile","support"].includes(page) && !(page==="staff" && modRole())){page="profile";}
  document.querySelectorAll("nav button").forEach(button=>button.classList.toggle("selected",button.dataset.page===page));
- ({overview,history,performance:statistics,live,league,community,friends,clips,profile,staff,publicProfile}[page]||overview)();
+ ({overview,history,performance:statistics,live,league,community,friends,support:supportPage,clips,profile,staff,publicProfile}[page]||overview)();
  if(page==="profile")updateDetection();
 }
 async function refresh(force=false,report=true){
@@ -872,9 +904,16 @@ async function refresh(force=false,report=true){
     lastExpiryNotice=renewalKey(state.profile);
     notify("Ton Pack Fondateur a expiré. Ouvre ton profil pour choisir si tu souhaites le renouveler.");
    }
+   const latestNotice=list(state.profile.staff_notices).at(-1);
+   const previousNotice=list(prev?.profile.staff_notices).at(-1);
+   if(prev&&latestNotice&&JSON.stringify(latestNotice)!==JSON.stringify(previousNotice)){
+    notify(`${sanctions[latestNotice.kind]} · ${latestNotice.reason}`);
+   }
+   const changedRole=prev?.profile.role!==state.profile.role;
+   if(changedRole&&page==="staff"&&!modRole())page="support";
    const changedAccount=accountKey(prev?.profile.game)!==accountKey(state.profile.game);
    if(changedAccount)accountFilter="";
-   if(force||!prev||(changedPack&&["profile","clips","history"].includes(page))||(changedAccount&&["overview","profile","history","performance"].includes(page))){render();}
+   if(force||!prev||changedRole||(changedPack&&["profile","clips","history"].includes(page))||(changedAccount&&["overview","profile","history","performance"].includes(page))){render();}
    else if(JSON.stringify(prev)!==JSON.stringify(state)){
     if(page==="community"){updateChat();}
     else if(!document.activeElement?.matches("input,textarea,select")&&["overview","league","history","performance","staff"].includes(page)){render();}
@@ -937,7 +976,7 @@ document.querySelector("nav").addEventListener("click",event=>{
  const target=event.target.closest("[data-page]");if(!target)return;
  choosingClipKey=false;
  page=target.dataset.page;
- if(state&&!state.profile.game?.id&&!["overview","profile","friends","publicProfile"].includes(page)&&!(page==="staff"&&modRole())){notify("Associe d’abord ton compte de jeu dans Profil.");page="profile";}
+ if(state&&!state.profile.game?.id&&!["overview","profile","friends","publicProfile","support"].includes(page)&&!(page==="staff"&&modRole())){notify("Associe d’abord ton compte de jeu dans Profil.");page="profile";}
  render();if(page==="clips")loadClips();
 });
 $("quit").addEventListener("click",()=>window.ladderQuit());
@@ -963,6 +1002,10 @@ view.addEventListener("submit",async event=>{
   try{await window.ladderAuth({name:data.name,email:data.email,password:data.password,register:registration});game=await window.ladderStatus();notify("");await refresh(true);}
   catch(e){oauthNotice(e,true);}finally{authLock(false);}
   break;
+ case "support-open":case "support-reply":{
+  await submitSupport(form,{action:form.id,id:supportSelected,kind:data.kind,name:data.name,text:data.text});
+  break;
+ }
  case "founder-style":await doAction({...data,action:"founder-style"});break;
  case "social-search":socialQuery=String(data.query||"").trim();await reloadSocial();break;
  case "social-message":{
@@ -992,8 +1035,18 @@ view.addEventListener("submit",async event=>{
     try{await doAction({action:"founder-access",user:form.dataset.id,kind:"grant",plan:data.plan});await ownerSearch();}
     finally{submit.disabled=false;}
    }
+   if(form.classList.contains("staff-sanction")){
+    await doAction({action:"staff-sanction",user:form.dataset.id,kind:data.kind,minutes:number(data.minutes),text:data.text});await ownerSearch();
+   }
+   if(form.classList.contains("staff-role")){
+    await doAction({action:"staff-access",user:form.dataset.id,kind:data.kind});await ownerSearch();
+   }
+   if(form.classList.contains("staff-profile")){
+    await doAction({action:"staff-profile",user:form.dataset.id,kind:"rename",name:data.name});await ownerSearch();
+   }
    if(form.classList.contains("staff-score"))await doAction({action:"resolve",id:form.dataset.id,blue:number(data.blue),orange:number(data.orange)});
    if(form.classList.contains("staff-badge")){await doAction({action:"staff-badge",user:form.dataset.id,kind:data.kind});await ownerSearch();}
+   if(form.classList.contains("custom-title-form")){await doAction({action:"staff-custom-title",user:form.dataset.id,title:data.title});await ownerSearch();}
    if(form.classList.contains("title-form")){await doAction({action:"staff-title",user:form.dataset.id,title:data.title});await ownerSearch();}
  
  }
@@ -1082,6 +1135,15 @@ view.addEventListener("click",async event=>{
   try{await window.ladderStyleFounderClip(button.dataset.id,action==="pack-intro"?"intro":"outro");await loadClips(true);}
   catch(e){notify(e);}finally{button.disabled=false;}
   break;
+ case "support-select":
+  supportSelected=button.dataset.id;supportThread=null;paintSupport();await loadSupport();break;
+ case "support-filter":
+  supportFilter=button.dataset.id;paintSupport();break;
+ case "support-claim":case "support-close":case "support-reopen":
+  await submitSupport(button,{action,id:supportSelected});break;
+ case "staff-clear-avatar":case "staff-clear-banner":
+  await doAction({action:"staff-profile",user:button.dataset.id,kind:action==="staff-clear-avatar"?"clear-avatar":"clear-banner"});
+  await ownerSearch();break;
  case "staff-reset":{
   const user=ownerMatches.find(row=>row.id===button.dataset.id);
   if(!user||!canResetPlayer(user))break;
@@ -1153,7 +1215,7 @@ view.addEventListener("click",async event=>{
   break;
  case "account-history":
   accountFilter=button.dataset.id;page="history";render();break;
- case "logout":stopTyping();inboxEpoch++;chatAvatars.clear();inboxState=null;readThread="";$("social-notice").hidden=true;staffResetResult=null;ownerMatches=[];ownerQuery="";await window.ladderLogout();game={...game,signed:false};socialGeneration++;profileRequest++;playerCard=null;socialData={};socialPeer="";socialQuery="";accountFilter="";state=null;page="overview";registration=false;paintInbox();render();break;
+ case "logout":supportSelected="";supportTickets=[];supportThread=null;supportFilter="open";stopTyping();inboxEpoch++;chatAvatars.clear();inboxState=null;readThread="";$("social-notice").hidden=true;staffResetResult=null;ownerMatches=[];ownerQuery="";await window.ladderLogout();game={...game,signed:false};socialGeneration++;profileRequest++;playerCard=null;socialData={};socialPeer="";socialQuery="";accountFilter="";state=null;page="overview";registration=false;paintInbox();render();break;
  case "stats-doc":window.ladderOpen("https://www.rocketleague.com/developer/stats-api?lang=fr");break;
  case "activate-account":await switchGameAccount(button.dataset.id,button);break;
  case "remove-account":await doAction({action:"remove-account",id:button.dataset.id});break;
@@ -1262,6 +1324,77 @@ async function startStudio(){
  showUpdate().catch(()=>{});
 }
 
+const supportCategories={account:"Compte et profil",technical:"Problème technique",moderation:"Modération",other:"Autre demande"};
+let supportSelected="",supportFilter="open",supportTickets=[],supportThread=null,supportLoading=false,supportViewer="";
+function supportPage(){
+ const viewer=`${state.profile.id}:${state.profile.role}`;
+ if(supportViewer!==viewer){
+  supportViewer=viewer;supportSelected="";supportTickets=[];supportThread=null;supportFilter="open";
+ }
+ view.innerHTML=`${heading("Assistance","Échange en privé avec l’équipe Rocket Ladder.")}
+ <div class="support-layout">
+ <div class="form">
+  <details class="panel support-new"><summary>Nouvelle demande</summary>
+   <form id="support-open" class="form section">
+    <label>Catégorie<select name="kind">${packOpts(supportCategories,"technical")}</select></label>
+    <label>Sujet<input name="name" maxlength="80" required></label>
+    <label>Message<textarea name="text" maxlength="1500" required placeholder="Décris ce qui s’est passé et comment le reproduire."></textarea></label>
+    <button class="button primary">Envoyer la demande</button>
+   </form>
+  </details>
+  <section class="panel form"><h2>${supportRole()?"File d’assistance":"Mes demandes"}</h2><div id="support-filters" class="row"></div><div id="support-list" class="support-list"></div></section>
+ </div>
+ <section class="panel form support-thread"><div id="support-detail"></div>
+ <form id="support-reply" class="form" hidden><label>Ta réponse<textarea name="text" maxlength="1500" required></textarea></label><div><button class="button primary">Envoyer</button></div></form>
+ </section></div>`;
+ paintSupport();loadSupport();
+}
+function paintSupport(){
+ const box=$("support-detail");
+ if(!box||page!=="support")return;
+ $("support-filters").innerHTML=Object.entries({open:"Ouvertes",closed:"Fermées",all:"Toutes"}).map(([id,label])=>
+  `<button class="button ${id===supportFilter?"primary":"subtle"}" type="button" data-action="support-filter" data-id="${id}">${label}</button>`).join("");
+ const visible=supportTickets.filter(t=>supportFilter==="all"||t.closed===(supportFilter==="closed"));
+ $("support-list").innerHTML=visible.map(t=>`<button type="button" class="support-ticket" data-action="support-select" data-id="${esc(t.id)}" aria-pressed="${t.id===supportSelected}">
+ <strong>${esc(t.subject)}</strong><small>${esc(supportCategories[t.category])} · ${esc(supportRole()?t.name:clock(t.updated))}</small></button>`).join("")||'<p class="muted">Aucune demande dans cette liste.</p>';
+ const t=supportThread;
+ const details=t?`<div class="row spread"><h2>${esc(t.subject)}</h2><span class="chip">${t.closed?"Fermée":t.assigned?"Prise en charge":"En attente"}</span></div>
+ <p class="sub">${esc(supportCategories[t.category])} · #${esc(t.id)}${t.assigned_name?` · Suivie par ${esc(t.assigned_name)}`:""}</p>
+ ${supportRole()?`<div class="row section">${t.closed?button("Rouvrir","support-reopen"):button("Prendre en charge","support-claim")+button("Fermer","support-close")}</div>`:""}
+ <div class="support-messages section">${list(t.messages).map(m=>`<article><div class="row spread"><strong>${esc(m.name)} ${m.staff?'<span class="chip">Équipe</span>':""}</strong><small class="muted">${esc(clock(m.at))}</small></div><p>${esc(m.text)}</p></article>`).join("")}</div>`
+ :`<h2>${supportSelected?"Chargement…":"Ouvre une demande"}</h2><p class="sub">Choisis une conversation dans la liste ou contacte l’équipe avec le formulaire.</p>`;
+ if(box.dataset.snapshot!==details){box.dataset.snapshot=details;box.innerHTML=details;}
+ $("support-reply").hidden=!t||t.closed;
+}
+async function loadSupport(){
+ if(supportLoading||page!=="support"||!state)return;
+ supportLoading=true;
+ const user=state.profile.id, selected=supportSelected, viewer=supportViewer;
+ try{
+  const [tickets,thread]=await Promise.all([window.ladderSupport(""),selected?window.ladderSupport(selected):null]);
+  if(state?.profile.id!==user||page!=="support"||viewer!==supportViewer||viewer!==`${state.profile.id}:${state.profile.role}`)return;
+  supportTickets=list(tickets);
+  if(selected===supportSelected)supportThread=thread;
+  paintSupport();
+ }catch(e){if(page==="support"&&selected===supportSelected)notify(e);}
+ finally{
+  supportLoading=false;
+  if(state?.profile.id===user&&page==="support"&&selected!==supportSelected)loadSupport();
+ }
+}
+async function submitSupport(control,payload){
+ const submit=control.querySelector("button")||control;
+ if(submit.disabled)return;
+ submit.disabled=true;
+ try{
+  await window.ladderAction(payload);
+  control.reset?.();
+  if(payload.action==="support-open")notify("Demande envoyée à l’équipe.");
+  await loadSupport();
+ }catch(e){notify(e);}finally{submit.disabled=false;}
+}
+
+
 (async()=>{
  await startStudio();
  if(state){window.ladderPresence().catch(()=>{});loadInbox();}
@@ -1282,6 +1415,7 @@ async function startStudio(){
   if(page!=="friends"&&typingPeer)stopTyping();
   loadInbox();
   if(page==="friends")loadSocial();
+  if(page==="support")loadSupport();
  },2000);
  setInterval(async()=>{
   try{await showUpdate();const before=game;game=await window.ladderStatus();sessionHeader();if(page==="live"&&state&&JSON.stringify(before.game)!==JSON.stringify(game.game))live();

@@ -63,7 +63,7 @@ func (a *API) typing(w http.ResponseWriter, r *http.Request) {
 	}
 	allowed := false
 	a.Store.read(func(d Data) {
-		if d.Users[in.Peer] == nil || in.Peer == id || d.Friends[friendPair(id, in.Peer)].Kind != "accepted" {
+		if d.Users[in.Peer] == nil || d.Users[id] == nil || d.Users[id].MuteUntil > now() || in.Peer == id || d.Friends[friendPair(id, in.Peer)].Kind != "accepted" {
 			return
 		}
 		allowed = true

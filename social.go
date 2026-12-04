@@ -242,6 +242,9 @@ func socialAction(d *Data, u *User, in Action) error {
 		}
 		d.Friends[key] = edge
 	case "direct-message":
+		if err := muteError(u); err != nil {
+			return err
+		}
 		if edge.Kind != "accepted" {
 			return errors.New("Seuls les amis peuvent s’envoyer des messages.")
 		}

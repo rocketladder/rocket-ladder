@@ -49,7 +49,11 @@ func problem(w http.ResponseWriter, code int, s string) {
 	_ = json.NewEncoder(w).Encode(map[string]string{"error": s})
 }
 func decode(w http.ResponseWriter, r *http.Request, v any) bool {
-	r.Body = http.MaxBytesReader(w, r.Body, 600000)
+	return decodeLimit(w, r, v, 600000)
+}
+
+func decodeLimit(w http.ResponseWriter, r *http.Request, v any, limit int64) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	if json.NewDecoder(r.Body).Decode(v) != nil {
 		problem(w, 400, "Requête invalide.")
 		return false
@@ -95,7 +99,7 @@ func (a *API) auth(r *http.Request) string {
 	var user string
 	a.Store.read(func(d Data) {
 		s := d.Sessions[hashToken(raw)]
-		if s.Until > now() && d.Users[s.User] != nil {
+		if s.Until > now() && d.Users[s.User] != nil && !banned(d.Users[s.User]) {
 			user = s.User
 		}
 	})
@@ -151,6 +155,7 @@ func (a *API) route(m *http.ServeMux) {
 	m.HandleFunc("GET /api/social", a.social)
 	m.HandleFunc("GET /api/social/profile", a.publicProfile)
 	m.HandleFunc("GET /api/social/inbox", a.inbox)
+	m.HandleFunc("GET /api/support", a.support)
 	m.HandleFunc("POST /api/social/typing", a.typing)
 	m.HandleFunc("POST /api/presence", a.heartbeat)
 }
@@ -216,8 +221,12 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		err = a.Store.change(func(d *Data) error {
-			if u := d.Users[userID]; u == nil || u.Password != saved {
+			u := d.Users[userID]
+			if u == nil || u.Password != saved {
 				return errors.New("Adresse ou mot de passe incorrect.")
+			}
+			if banned(u) {
+				return errors.New("Ce compte est banni. Motif : " + u.BanReason)
 			}
 			token = issue(d, userID)
 			return nil
@@ -237,6 +246,7 @@ type PublicUser struct {
 	Name        string   `json:"name"`
 	Role        string   `json:"role"`
 	Title       string   `json:"title,omitempty"`
+	CustomTitle string   `json:"custom_title,omitempty"`
 	Founder     bool     `json:"founder,omitempty"`
 }
 type LadderRow struct {
@@ -245,7 +255,7 @@ type LadderRow struct {
 }
 
 func public(u *User) PublicUser {
-	return PublicUser{ID: u.ID, Name: u.Name, Role: u.Role, Title: u.Title, Founder: activeFounder(u), StaffBadges: staffBadges(u), StaffBadge: u.StaffBadge}
+	return PublicUser{ID: u.ID, Name: u.Name, Role: u.Role, Title: u.Title, CustomTitle: u.CustomTitle, Founder: activeFounder(u), StaffBadges: staffBadges(u), StaffBadge: u.StaffBadge}
 }
 func (a *API) dashboard(w http.ResponseWriter, r *http.Request) {
 	id := a.auth(r)
@@ -368,7 +378,7 @@ func (a *API) dashboard(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-		result = map[string]any{"paypal_url": paymentURL, "pack_payments": payments, "season_start": since, "season_recap": map[string]int{"wins": seasonWins, "played": seasonPlayed, "best_elo": seasonBest}, "chat_founders": founders, "chat_staff": chatStaff, "theme": d.Theme, "league_history": history, "disputes": disputes, "profile": map[string]any{"can_claim_direction": a.canClaimDirection(d, u), "id": id, "name": u.Name, "role": u.Role, "title": u.Title, "staff_badges": staffBadges(u), "founder": founderView(u), "game": u.Game, "accounts": u.Accounts, "verified_accounts": verified, "avatar": effectiveAvatar(u), "banner": effectiveBanner(u), "live": u.Live, "ratings": u.Ratings},
+		result = map[string]any{"paypal_url": paymentURL, "pack_payments": payments, "season_start": since, "season_recap": map[string]int{"wins": seasonWins, "played": seasonPlayed, "best_elo": seasonBest}, "chat_founders": founders, "chat_staff": chatStaff, "theme": d.Theme, "league_history": history, "disputes": disputes, "profile": map[string]any{"can_claim_direction": a.canClaimDirection(d, u), "staff_notices": u.StaffNotices, "mute_until": u.MuteUntil, "id": id, "name": u.Name, "role": u.Role, "title": u.Title, "custom_title": u.CustomTitle, "staff_badges": staffBadges(u), "founder": founderView(u), "game": u.Game, "accounts": u.Accounts, "verified_accounts": verified, "avatar": effectiveAvatar(u), "banner": effectiveBanner(u), "live": u.Live, "ratings": u.Ratings},
 			"modes": modes, "counts": counts, "queue": waiting, "leaderboards": ladder, "match": current,
 			"history": u.Performances, "progress": u.Progress, "messages": d.Messages, "live_players": rooms}
 	})
@@ -381,6 +391,7 @@ type Action struct {
 	Evidence                                                        GameEvidence
 	Live                                                            bool
 	Blue, Orange                                                    int
+	Minutes                                                         int
 	MessageID                                                       int64
 	Performance                                                     Performance
 	LiveData                                                        LiveData
@@ -395,7 +406,7 @@ func (a *API) action(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in Action
-	if !decode(w, r, &in) {
+	if !decodeLimit(w, r, &in, 6<<20) {
 		return
 	}
 	if (in.Action == "claim-owner" || in.Action == "staff-access-key") && !a.authThrottle(r) {
@@ -409,7 +420,16 @@ func (a *API) action(w http.ResponseWriter, r *http.Request) {
 		if u == nil || session.User != id || session.Until <= now() {
 			return errors.New("Session expirée.")
 		}
+		if banned(u) {
+			return errors.New("Ce compte est banni.")
+		}
 		switch in.Action {
+		case "staff-sanction":
+			return staffSanction(d, u, in)
+		case "staff-profile":
+			return staffEditProfile(d, u, in)
+		case "support-open", "support-reply", "support-claim", "support-close", "support-reopen":
+			return supportAction(d, u, in)
 		case "social-privacy", "friend-request", "friend-accept", "friend-remove", "friend-block", "friend-unblock", "direct-message", "direct-read":
 			return socialAction(d, u, in)
 		case "logout":
@@ -485,7 +505,7 @@ func (a *API) action(w http.ResponseWriter, r *http.Request) {
 					return errors.New("Les GIF sont réservés au Pack Fondateur actif.")
 				}
 				if !validProfileGIF(item, in.Kind) {
-					return errors.New("GIF invalide ou trop volumineux (300 Ko maximum).")
+					return errors.New("GIF invalide, trop lourd ou de dimensions trop grandes.")
 				}
 				if in.Kind == "avatar" {
 					u.AvatarGIF = item
@@ -549,6 +569,9 @@ func (a *API) action(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		case "message":
+			if err := muteError(u); err != nil {
+				return err
+			}
 			text := trim(in.Text, 300)
 			if text == "" {
 				return errors.New("Écris un message.")
@@ -633,8 +656,8 @@ func (a *API) action(w http.ResponseWriter, r *http.Request) {
 			resetCode, err = startStaffReset(d, u, d.Users[in.User], now())
 			return err
 		case "staff-theme":
-			if !canModerate(u.Role) {
-				return errors.New("Ce réglage est réservé au staff.")
+			if !canManagePack(u.Role) {
+				return errors.New("Ce réglage est réservé à l’Administration et à la Direction.")
 			}
 			switch in.Kind {
 			case "normal", "winter", "halloween", "spring":
@@ -643,24 +666,31 @@ func (a *API) action(w http.ResponseWriter, r *http.Request) {
 				return errors.New("Thème inconnu.")
 			}
 		case "staff-badge":
-			if u.Role != "owner" {
-				return errors.New("Seul le fondateur peut attribuer un badge staff.")
-			}
 			target := d.Users[in.User]
-			if target == nil {
-				return errors.New("Ce profil est introuvable.")
+			if !canManagePack(u.Role) || !mayManage(u, target) {
+				return errors.New("Tu ne peux pas modifier ce badge.")
+			}
+			if u.Role != "owner" && (in.Kind == "direction" || in.Kind == "administrator") {
+				return errors.New("Badge réservé à la Direction.")
 			}
 			if !validStaffBadge(in.Kind) {
 				return errors.New("Badge staff inconnu.")
 			}
 			target.StaffBadge = in.Kind
-		case "staff-title":
-			if u.Role != "owner" {
-				return errors.New("Seul le fondateur peut gérer les titres.")
-			}
+		case "staff-custom-title":
 			other := d.Users[in.User]
-			if other == nil {
-				return errors.New("Ce profil est introuvable.")
+			if !canManagePack(u.Role) || !mayManage(u, other) {
+				return errors.New("Tu ne peux pas gérer les titres de ce profil.")
+			}
+			title := strings.TrimSpace(in.Title)
+			if len([]rune(title)) > 40 || strings.ContainsAny(title, "\r\n\t") {
+				return errors.New("Titre personnalisé limité à 40 caractères sur une ligne.")
+			}
+			other.CustomTitle = title
+		case "staff-title":
+			other := d.Users[in.User]
+			if !canManagePack(u.Role) || !mayManage(u, other) {
+				return errors.New("Tu ne peux pas gérer les titres de ce profil.")
 			}
 			if in.Title != "" && in.Title != "beta-tester" {
 				return errors.New("Titre inconnu.")
@@ -875,18 +905,18 @@ const gifPrefix = "data:image/gif;base64,"
 
 func validProfileGIF(item, kind string) bool {
 	encoded, ok := strings.CutPrefix(item, gifPrefix)
-	if !ok || len(encoded) > base64.StdEncoding.EncodedLen(300*1024) {
+	limit, width, height := 4<<20, 2560, 1440
+	if kind == "avatar" {
+		limit, width, height = 2<<20, 1024, 1024
+	}
+	if !ok || len(encoded) > base64.StdEncoding.EncodedLen(limit) {
 		return false
 	}
 	raw, err := base64.StdEncoding.DecodeString(encoded)
-	if err != nil || len(raw) < 14 || len(raw) > 300*1024 || raw[len(raw)-1] != 0x3b {
+	if err != nil || len(raw) < 14 || len(raw) > limit || raw[len(raw)-1] != 0x3b {
 		return false
 	}
 	cfg, err := gif.DecodeConfig(bytes.NewReader(raw))
-	width, height := 1600, 900
-	if kind == "avatar" {
-		width, height = 512, 512
-	}
 	if err != nil || cfg.Width < 1 || cfg.Height < 1 || cfg.Width > width || cfg.Height > height {
 		return false
 	}

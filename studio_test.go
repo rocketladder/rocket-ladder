@@ -335,7 +335,7 @@ func TestEventThemePermissionsAndPersistence(t *testing.T) {
 	}
 	tokens := map[string]string{}
 	if err := store.change(func(d *Data) error {
-		for _, role := range []string{"staff", "player"} {
+		for _, role := range []string{"staff", "admin", "player"} {
 			user := newUser(role+"@example.org", role, "", role)
 			d.Users[user.ID] = user
 			tokens[role] = issue(d, user.ID)
@@ -355,8 +355,9 @@ func TestEventThemePermissionsAndPersistence(t *testing.T) {
 			t.Fatalf("%s : %d %s", role, w.Code, w.Body)
 		}
 	}
-	setTheme("staff", "winter", 200)
-	setTheme("staff", "invalid", 409)
+	setTheme("staff", "winter", 409)
+	setTheme("admin", "winter", 200)
+	setTheme("admin", "invalid", 409)
 	setTheme("player", "spring", 409)
 	reopened, err := openStore(path)
 	if err != nil || reopened.d.Theme != "winter" {

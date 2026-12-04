@@ -11,7 +11,7 @@ import (
 
 func TestStaffPasswordRecovery(t *testing.T) {
 	player := &User{ID: "player", Password: "old", Role: "player"}
-	staff := &User{ID: "staff", Role: "staff"}
+	staff := &User{ID: "staff", Role: "admin"}
 	admin := &User{ID: "admin", Password: "protected", Role: "admin"}
 	d := &Data{Users: map[string]*User{player.ID: player, staff.ID: staff, admin.ID: admin},
 		Sessions: map[string]Session{"old-session": {User: player.ID}, "other-session": {User: admin.ID}}}
@@ -67,7 +67,7 @@ func TestStaffRecoveryThroughAPI(t *testing.T) {
 	}
 	var staffToken, playerToken, playerID string
 	if err := store.change(func(d *Data) error {
-		staff := newUser("staff@example.org", "Staff", "", "staff")
+		staff := newUser("staff@example.org", "Staff", "", "admin")
 		player := newUser("player@example.org", "Même pseudo", password("ancien-secret"), "player")
 		collision := newUser("other@example.org", "Même pseudo", "", "player")
 		d.Users[staff.ID], d.Users[player.ID], d.Users[collision.ID] = staff, player, collision

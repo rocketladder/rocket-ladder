@@ -96,7 +96,7 @@ func (d *Desktop) request(ctx context.Context, base, path, token string, data an
 		return nil, errors.New("Le service Rocket Ladder est indisponible.")
 	}
 	defer res.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(res.Body, 4<<20))
+	raw, err := io.ReadAll(io.LimitReader(res.Body, 16<<20))
 	if err != nil {
 		return nil, err
 	}
@@ -524,6 +524,9 @@ func main() {
 		},
 		"ladderSocial": func(query, peer string) (json.RawMessage, error) {
 			return d.sessionRequest("social?q="+url.QueryEscape(query)+"&peer="+url.QueryEscape(peer), nil)
+		},
+		"ladderSupport": func(id string) (json.RawMessage, error) {
+			return d.sessionRequest("support?id="+url.QueryEscape(id), nil)
 		},
 		"ladderInbox": func() (json.RawMessage, error) { return d.sessionRequest("social/inbox", nil) },
 		"ladderTyping": func(peer string, active bool) (json.RawMessage, error) {

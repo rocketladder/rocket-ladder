@@ -16,7 +16,7 @@ Placer le contenu du projet directement à la racine du dépôt. Le Dockerfile e
 
 ## Accès staff et Direction
 
-La Direction correspond au compte titulaire du rôle interne owner. Dans Modération → Gestion des comptes, rechercher le membre par son ID puis cliquer sur Donner l’accès staff ou Retirer l’accès staff. Le rôle Administrateur se gère depuis les commandes existantes. Les badges restent des éléments d’affichage.
+La Direction correspond au compte titulaire du rôle interne owner. Dans Modération → Gestion des comptes, rechercher le membre par son ID puis ouvrir Gérer le profil et le rôle. Les badges restent des éléments d’affichage.
 
 Dans Profil, Ctrl + Alt + Maj + D affiche ou masque le formulaire d’activation par clé. Pour la Direction existante, saisir l’identifiant du compte cible et la valeur de RL_STAFF_KEY si une activation par clé est nécessaire. Le formulaire ne récupère aucune valeur de clé auprès du serveur.
 
@@ -28,4 +28,17 @@ Dans Modération → Gestion des comptes, un administrateur ou la Direction choi
 
 Le joueur peut payer ou renouveler sur PayPal, puis l’équipe valide manuellement la durée. Configure les liens facultatifs RL_PAYPAL_1M_URL, RL_PAYPAL_3M_URL et RL_PAYPAL_1Y_URL dans Railway. RL_PAYPAL_URL sert de lien de secours pour les trois durées. Le pack à vie est attribué uniquement depuis le panneau staff et n’a pas de bouton de paiement.
 
-Les animations GIF sont réservées au pack actif. Limite de 300 Ko par image, 512 × 512 pour l’avatar et 1600 × 900 pour la bannière. À l’expiration ou au retrait, le profil réaffiche ses images fixes et les avantages sont masqués. Les personnalisations premium sont conservées pour une éventuelle réactivation.
+Les animations GIF sont réservées au pack actif. À l’expiration ou au retrait, le profil réaffiche ses images fixes et les avantages sont masqués. Les personnalisations premium sont conservées pour une éventuelle réactivation.
+
+## Équipe, assistance et modération
+
+- Direction : tous les outils, y compris la nomination des administrateurs.
+- Administrateur : sanctions et assistance, gestion des profils et des titres, réinitialisation des mots de passe et attribution des rôles Modérateur et Assistance Technique.
+- Modérateur : bannir, rendre muet, avertir, supprimer les messages de la communauté et gérer les tickets.
+- Assistance Technique : consulter et traiter les tickets.
+
+Les titres et badges sont décoratifs. Les permissions viennent du rôle du compte. Les sanctions et changements de rôle s’appliquent aux comptes de rang inférieur. Une mise en sourdine bloque les publications et messages privés, tout en laissant l’accès à l’assistance. Un bannissement ferme les sessions et bloque la connexion jusqu’à sa levée ou son échéance.
+
+L’onglet Assistance permet d’ouvrir un ticket privé. Le demandeur et l’équipe peuvent y répondre. L’équipe peut prendre en charge, fermer et rouvrir le ticket.
+
+Les limites GIF de cette version remplacent les anciennes limites : 2 Mo et 1024 × 1024 pour l’avatar, 4 Mo et 2560 × 1440 pour la bannière. Le Pack Fondateur doit être actif.

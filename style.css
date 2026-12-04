@@ -221,3 +221,15 @@ body[data-personal-theme]:not([data-personal-theme=""]) .dashboard-hero::after{b
 .private-bubble p{margin:.25rem 0 0;white-space:pre-wrap}
 .message-avatar{width:30px;height:30px;border-radius:50%;object-fit:cover;flex:none}
 .message-byline{display:flex;flex-wrap:wrap;align-items:baseline;gap:.2rem .55rem}
+
+#nav{min-height:0;overflow:auto;scrollbar-width:thin}
+.support-layout{display:grid;grid-template-columns:minmax(245px,300px) minmax(0,1fr);gap:16px;align-items:start}
+.support-list,.support-messages{display:grid;gap:8px;max-height:52vh;overflow:auto}
+.support-ticket{display:grid;gap:.22rem;text-align:left;background:var(--base);border:1px solid var(--line);border-radius:9px;padding:.65rem .8rem}
+.support-ticket[aria-pressed=true]{border-color:var(--blue)}
+.support-ticket small{color:var(--soft)}
+.support-new summary,.staff-tools summary{cursor:pointer;font-weight:650}
+.support-messages article,.staff-tools{background:var(--base);border:1px solid var(--line);border-radius:10px;padding:.7rem .85rem}
+.support-messages article p{margin-top:.4rem;white-space:pre-wrap;overflow-wrap:anywhere}
+.staff-tools form{margin-top:.7rem}
+@media(max-width:850px){.support-layout{grid-template-columns:1fr}}

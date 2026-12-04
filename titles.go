@@ -61,23 +61,21 @@ func (a *API) claimOwner(d *Data, user *User, key string) error {
 }
 
 func setStaffAccess(d *Data, actor *User, in Action) error {
-	if actor.Role != "owner" {
-		return errors.New("Seule la Direction peut modifier les accès staff.")
-	}
 	target := d.Users[in.User]
-	if target == nil || target.Role == "owner" {
-		return errors.New("Ce rôle ne peut pas être modifié.")
+	if !canManagePack(actor.Role) || !mayManage(actor, target) {
+		return errors.New("Tu ne peux pas modifier ce rôle.")
 	}
 	switch in.Kind {
-	case "grant":
-		if target.Role != "player" && target.Role != "staff" {
-			return errors.New("Ce compte dispose déjà d’un accès administrateur.")
-		}
+	case "grant", "staff":
 		target.Role = "staff"
-	case "revoke":
-		if target.Role != "staff" {
-			return errors.New("Ce compte n’a pas un accès staff simple.")
+	case "support":
+		target.Role = "support"
+	case "admin":
+		if actor.Role != "owner" {
+			return errors.New("Seule la Direction peut nommer un administrateur.")
 		}
+		target.Role = "admin"
+	case "revoke", "player":
 		target.Role = "player"
 	default:
 		return errors.New("Accès staff invalide.")
@@ -100,7 +98,14 @@ func (a *API) searchPlayers(w http.ResponseWriter, r *http.Request, permitted fu
 		return
 	}
 	query := trim(r.URL.Query().Get("q"), 70)
-	entries := []PublicUser{}
+	type staffResult struct {
+		PublicUser
+		BanUntil  int64         `json:"ban_until"`
+		MuteUntil int64         `json:"mute_until"`
+		Notices   []StaffNotice `json:"notices,omitempty"`
+	}
+	result := func(u *User) staffResult { return staffResult{public(u), u.BanUntil, u.MuteUntil, u.StaffNotices} }
+	entries := []staffResult{}
 	allowed := false
 	a.Store.read(func(d Data) {
 		owner := d.Users[id]
@@ -109,7 +114,7 @@ func (a *API) searchPlayers(w http.ResponseWriter, r *http.Request, permitted fu
 		}
 		allowed = true
 		if exact := d.Users[query]; exact != nil {
-			entries = append(entries, public(exact))
+			entries = append(entries, result(exact))
 			return
 		}
 		if query == "" && !canManagePack(owner.Role) {
@@ -117,7 +122,7 @@ func (a *API) searchPlayers(w http.ResponseWriter, r *http.Request, permitted fu
 		}
 		for _, u := range d.Users {
 			if strings.Contains(strings.ToLower(u.Name), strings.ToLower(query)) {
-				entries = append(entries, public(u))
+				entries = append(entries, result(u))
 			}
 		}
 	})
