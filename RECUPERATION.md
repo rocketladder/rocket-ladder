@@ -47,6 +47,8 @@ Les limites GIF de cette version remplacent les anciennes limites : 2 Mo et 1024
 
 Dans Modération → Gestion des comptes, Pack actuel affiche la durée enregistrée. Appliquer la durée fixe une nouvelle échéance à partir du jour de l’activation. Prolonger ajoute la période choisie au pack temporaire actif. L’accès à vie est sans échéance. Le joueur voit le temps restant dans son profil.
 
-Avec FFmpeg installé, la capture démarre automatiquement dès qu’une fenêtre de Rocket League est détectée par l’application connectée. Le format est 720p / 30 FPS, ou 1080p / 60 FPS avec un Pack Fondateur actif. Le raccourci sauvegarde jusqu’aux 30 dernières secondes disponibles et joue une confirmation sonore après la création du clip. Le tampon a besoin d’au moins un segment avant le premier clip.
+Avec FFmpeg 8.1 ou plus récent et le filtre gfxcapture, la capture démarre automatiquement dès qu’une fenêtre de Rocket League est détectée par l’application connectée. Le format est 720p / 30 FPS, ou 1080p / 60 FPS avec un Pack Fondateur actif. Le raccourci sauvegarde jusqu’aux 30 dernières secondes disponibles et joue une confirmation sonore après la création du clip. Le tampon a besoin d’au moins un segment avant le premier clip.
 
-Les cartes PNG sont enregistrées dans Images → Rocket Ladder, avec un dossier Cartes de Rocket Ladder en secours. Le bouton Ouvrir le dossier des cartes apparaît après l’export.
+Les récapitulatifs de saison en PNG sont enregistrés dans Images → Rocket Ladder, avec un dossier Cartes de Rocket Ladder en secours. Le bouton Ouvrir le dossier des cartes apparaît après l’export.
+
+La capture vidéo utilise Graphics Capture pour la fenêtre de Rocket League. Le son vient de la sortie audio Windows par défaut via WASAPI : utilise la même sortie pour Rocket League. Les autres sons joués sur cette sortie peuvent aussi être capturés. Utilise le mode fenêtré ou sans bordure. Les clips déjà enregistrés conservent leurs pistes d’origine.

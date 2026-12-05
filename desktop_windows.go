@@ -397,7 +397,7 @@ func (d *Desktop) detectGameAccount(ctx context.Context, candidate Account) {
 	base, err := d.URL(session.URL)
 	if err == nil {
 		_, err = d.request(ctx, base, "action", session.Token, Action{
-			Action: "link-account", Platform: candidate.Platform, ID: candidate.ID, Handle: candidate.Handle,
+			Action: "detect-account", Platform: candidate.Platform, ID: candidate.ID, Handle: candidate.Handle,
 		})
 	}
 	d.mu.Lock()
@@ -421,7 +421,7 @@ func (d *Desktop) confirmGameAccount(expected string) (bool, error) {
 		return false, errors.New("Le compte affiché a changé. Vérifie que tu es toujours seul dans le match.")
 	}
 	_, err := d.sessionRequest("action", Action{
-		Action: "link-account", Platform: candidate.Platform, ID: candidate.ID, Handle: candidate.Handle,
+		Action: "confirm-game-account", Platform: candidate.Platform, ID: candidate.ID, Handle: candidate.Handle,
 	})
 	return err == nil, err
 }
@@ -592,7 +592,6 @@ func main() {
 		"ladderUpdateCheck":      updater.check,
 		"ladderUpdateState":      updater.state,
 		"ladderUpdateInstall":    func() (bool, error) { return updater.install(view) },
-		"ladderStyleFounderClip": func(name, placement string) (bool, error) { return d.styleFounderClip(clips, name, placement) },
 		"ladderSaveFounderCard":  d.saveFounderCard,
 		"ladderOpenFounderCards": d.openFounderCards,
 		"ladderPublicProfile": func(id string) (json.RawMessage, error) {

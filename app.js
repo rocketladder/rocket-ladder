@@ -103,7 +103,7 @@ function updateDetection(){
  if(preview.dataset.value===signature)return;
  preview.dataset.value=signature;
  preview.innerHTML=label?`<div class="row"><strong>${esc(label)}</strong>
- <button type="button" class="button primary" data-action="confirm-game" data-id="${esc(key)}">C’est mon compte</button></div>`:"";
+ <button type="button" class="button primary" data-action="confirm-game" data-id="${esc(key)}">${list(state?.profile.archived_accounts).some(entry=>accountKey(entry.account)===key)?"Réassocier ce compte":"C’est mon compte"}</button></div>`:"";
 }
 
 function oauthNotice(message,failed=false){
@@ -221,7 +221,7 @@ function overview(){
 function history(){
  view.innerHTML=`${heading("Historique","Parties capturées par Rocket Ladder Studio depuis ton PC.")}
  <div class="panel"><div class="row spread"><h2>Parties observées</h2>${accountFilterHTML()}</div>${table(["Date","Mode","Résultat","Buts","Tirs","Arrêts","Passes","Score"],
- histories().slice().reverse().map(m=>[clock(m.at),m.mode,m.won?"Victoire":"Défaite",m.goals,m.shots,m.saves,m.assists,packActive()?m:m.score]),packActive()?{7:m=>`${esc(m.score)} ${packButton("Exporter","pack-match",m.id)}`}:{})}</div>
+ histories().slice().reverse().map(m=>[clock(m.at),m.mode,m.won?"Victoire":"Défaite",m.goals,m.shots,m.saves,m.assists,m.score]))}</div>
  <div class="panel section"><h2>Matchs classés Rocket Ladder</h2>
  ${table(["Date","Mode","Résultat","Score bleu – orange","Validation"],list(state.league_history).map(m=>[clock(m.at),modeName(m.mode),m.won?"Victoire":"Défaite",m.score.join(" – "),m.source||"Déclaration des capitaines"]))}</div>`;
 }
@@ -564,15 +564,15 @@ function clips(){
  view.innerHTML=`${heading("Studio de clips","Tampon vidéo Rocket Ladder pour les 30 dernières secondes de jeu.")}
  <div class="grid two"><section class="panel form capture"><h2>Capture de Rocket League</h2>
  <p class="sub">${esc(stateCap.status||"Capture arrêtée")}</p>
- <p class="muted">${stateCap.encoder?(stateCap.running?`Capture active · ${esc(stateCap.quality)}`:"Capture automatique à l’ouverture du jeu."):"Installe FFmpeg et relance Rocket Ladder."}</p>
+ <p class="muted">${stateCap.encoder?(stateCap.running?`Capture active · ${esc(stateCap.quality)}`:"Capture automatique à l’ouverture du jeu."):"Installe FFmpeg 8.1 ou plus récent, puis relance Rocket Ladder."}</p>
  <div class="row"><button type="button" class="button primary" data-action="clip-save" ${!stateCap.running||stateCap.busy?"disabled":""}>${stateCap.busy?"Export du clip…":"Sauvegarder le clip"}</button></div>
  <div class="row"><strong>Touche du clip</strong><kbd>${esc(stateCap.key||"F8")}</kbd>
  <button type="button" class="button" id="clip-key" data-action="choose-clip-key" aria-pressed="${choosingClipKey}">${choosingClipKey?"Appuie sur une touche…":"Modifier la touche"}</button></div>
  <p class="muted">${choosingClipKey?"Choisis une lettre, un chiffre ou F1–F12. Échap pour annuler.":"Appuie une fois pour sauvegarder les secondes déjà capturées. Un son confirme l’enregistrement."}</p>
- <p class="sub">Capture vidéo de la fenêtre du jeu, sans audio. Ouvre Rocket League en mode fenêtré ou sans bordure.</p>
+ <p class="sub">La vidéo capture la fenêtre Rocket League. Le son provient de la sortie audio Windows par défaut, qui peut aussi inclure les autres applications audio.</p>
  </section><section class="panel"><div class="row spread"><h2>Mes clips</h2>${button("Ouvrir le dossier","clip-folder")}</div>
  ${files.length?files.map(clip=>`<div class="clip-file row spread"><span>${esc(clock(clip.at))} · ${(number(clip.size)/1048576).toFixed(1)} Mo</span>
- <button class="button" data-action="clip-open" data-id="${esc(clip.name)}">Lire</button>${packActive()?`<span class="row">${packButton(list(state.profile.founder.clips).includes(clip.name)?"Désépingler":"Épingler","pack-pin",clip.name)}${packButton("Intro","pack-intro",clip.name)}${packButton("Outro","pack-outro",clip.name)}</span>`:""}</div>`).join(""):'<p class="empty">Tes clips apparaîtront ici.</p>'}
+ <button class="button" data-action="clip-open" data-id="${esc(clip.name)}">Lire</button>${packActive()?`<span class="row">${packButton(list(state.profile.founder.clips).includes(clip.name)?"Désépingler":"Épingler","pack-pin",clip.name)}</span>`:""}</div>`).join(""):'<p class="empty">Tes clips apparaîtront ici.</p>'}
  </section></div>`;
 }
 const packStyles={"":"Standard",moon:"MOON",cyan:"Cyan électrique",chrome:"Chrome rose",gold:"Noir et or",winter:"Noël",halloween:"Halloween",spring:"Pâques"};
@@ -665,7 +665,7 @@ function founderPanel(p){
   const declined=expired&&renewalOpened!==key&&renewalWasDeclined(key);
   const prompt=expired&&renewalOpened!==key&&!declined;
   return `<section class="panel form"><h2>Pack Fondateur</h2>
-  <p class="sub">${expired?"Ton pack a expiré.":"Titres, cadres, GIF, cartes et habillages de clips."}</p>
+  <p class="sub">${expired?"Ton pack a expiré.":"Titres, cadres, GIF et vitrine de clips."}</p>
   ${prompt?`<p>Tu souhaites renouveler ton abonnement ?</p><div class="row">${button("Oui, renouveler","pack-renew","primary")}${button("Non, plus tard","pack-decline","subtle")}</div>`
    :declined?button("Voir les durées","pack-renew","subtle"):packPayments()}</section>`;
  }
@@ -679,34 +679,22 @@ function founderPanel(p){
  <label>Cadre de bannière<select name="banner">${packOpts(styles,f.banner)}</select></label>
  <label>Thème personnel de l’application<select name="text">${packOpts(styles,f.page)}</select></label>
  <p class="muted">Le thème personnalise tout Studio. Les événements du staff restent visibles.</p>
- <label>Style d’ouverture et de clips<select name="kind">${packOpts(styles,f.intro)}</select></label>
+ <label>Style d’ouverture de l’application<select name="kind">${packOpts(styles,f.intro)}</select></label>
  <div><button class="button primary">Enregistrer mon style</button></div></form>
  ${["winter","halloween","spring"].includes(state.theme)&&!f.events?.[state.theme]?`<div>${button(`Récupérer le style ${packStyles[state.theme]}`,"pack-event","primary")}</div>`:""}
- <div class="row">${button("Exporter ma carte joueur","pack-card")}${state.season_start?button("Exporter mon récap de saison","pack-season"):""}
+ <div class="row">${state.season_start?button("Exporter mon récap de saison","pack-season"):""}
  ${lastCardPath?button("Ouvrir le dossier des cartes","pack-open-cards"):""}</div>
  ${lastCardPath?`<p class="muted" role="status">Carte enregistrée · ${esc(lastCardPath)}</p>`:""}
  <div><h3>Vitrine de clips</h3>${list(f.clips).map(name=>`<div class="row">${packButton("Lire","clip-open",name)}${packButton("Retirer","pack-pin",name)} <span class="muted">${esc(name)}</span></div>`).join("")||'<p class="muted">Épingle jusqu’à trois clips depuis le Studio de clips.</p>'}</div>
  </section>`;
 }
-async function founderCard(kind,id){
+async function exportSeasonRecap(){
  if(!packActive())return;
  const p=state.profile,f=p.founder;
- let title="Carte joueur", subtitle=`${packTitles[f.title]||"Fondateur"} · ${packNumber(f)}`, lines=[];
- if(kind==="pack-match"){
-  const match=histories().find(m=>m.id===id);
-  if(!match)throw Error("Match introuvable.");
-  title=match.mode;subtitle=`${match.won?"Victoire":"Défaite"} · ${clock(match.at)}`;
-  lines=[[list(match.final_score).length===2?"Score final":"Score individuel",list(match.final_score).length===2?match.final_score.join(" – "):match.score],["Buts",match.goals],["Tirs",match.shots],["Arrêts",match.saves],["Passes",match.assists]];
- }else if(kind==="pack-season"){
-  const recap=state.season_recap||{},since=number(state.season_start),history=list(state.history).filter(m=>m.at>=since);
-  if(!since)throw Error("La date de début de saison n’est pas configurée.");
-  title="Récap de saison";subtitle=`Depuis le ${new Date(since*1000).toLocaleDateString("fr-FR")}`;
-  lines=[["Matchs de ligue",recap.played],["Victoires de ligue",recap.wins],["Meilleur rang enregistré",recap.best_elo?`${tiers.find(([n])=>recap.best_elo>=n)?.[1]||"—"} · ${recap.best_elo} Elo`:"—"],["Meilleur score individuel",Math.max(0,...history.map(m=>number(m.score)))],["Buts enregistrés",summ(history,"goals")]];
- }else{
-  const mostPlayed=list(state.modes).slice().sort((a,b)=>number(p.ratings?.[b.id]?.played)-number(p.ratings?.[a.id]?.played))[0];
-  const r=p.ratings?.[mostPlayed?.id];
-  lines=[["Mode le plus joué en ligue",r?.played?mostPlayed.name:"—"],["Rang Rocket Ladder",r?.played?(tiers.find(([n])=>r.elo>=n)?.[1]||"—"):"Non classé"],["Elo Rocket Ladder",r?.elo??"—"]];
- }
+ const recap=state.season_recap||{},since=number(state.season_start),history=list(state.history).filter(m=>m.at>=since);
+ if(!since)throw Error("La date de début de saison n’est pas configurée.");
+ const title="Récap de saison",subtitle=`Depuis le ${new Date(since*1000).toLocaleDateString("fr-FR")}`;
+ const lines=[["Matchs de ligue",recap.played],["Victoires de ligue",recap.wins],["Meilleur rang enregistré",recap.best_elo?`${tiers.find(([n])=>recap.best_elo>=n)?.[1]||"—"} · ${recap.best_elo} Elo`:"—"],["Meilleur score individuel",Math.max(0,...history.map(m=>number(m.score)))],["Buts enregistrés",summ(history,"goals")]];
  const canvas=document.createElement("canvas");canvas.width=1200;canvas.height=675;
  const ctx=canvas.getContext("2d"), color=({moon:"#b4a2ff",cyan:"#61ecff",chrome:"#ff9dd5",gold:"#ffe278",winter:"#b3ecff",halloween:"#ffab69",spring:"#a7f4bf"})[f.banner||f.intro]||"#61ecff";
  const grad=ctx.createLinearGradient(0,0,1200,675);grad.addColorStop(0,"#17192e");grad.addColorStop(1,"#070b15");
@@ -762,7 +750,12 @@ function profile(){
  <p class="muted">${played.length} partie(s) · ${played.filter(m=>m.won).length} victoire(s)</p></div><div class="row">
  ${accountKey(a)!==accountKey(g)?`<button class="button" data-action="activate-account" data-id="${esc(accountKey(a))}">Activer</button>`:""}
  <button class="button subtle" data-action="account-history" data-id="${esc(key)}">Historique</button>
- <button class="button subtle" data-action="remove-account" data-id="${esc(accountKey(a))}">Retirer</button></div></div>`;}).join("")}
+ <button class="button subtle" data-action="remove-account" data-id="${esc(accountKey(a))}">Archiver</button></div></div>`;}).join("")}
+ ${list(p.archived_accounts).length?`<div class="form section"><h3>Comptes archivés</h3>
+ <p class="muted">L’historique est conservé sur ton profil. Réassocie le compte pour le retrouver dans tes statistiques.</p>
+ ${p.archived_accounts.map(({account:a,played})=>`<div class="account-row row spread"><div><strong>${esc(a.handle)}</strong>
+ <p class="muted">${esc(platforms[a.platform]||a.platform)} · ${played} partie(s) conservée(s)</p></div>
+ ${packButton("Réassocier","restore-account",accountKey(a))}</div>`).join("")}</div>`:""}
  <div class="local-epic form">
  <h3>Détection automatique</h3>
  <p class="muted">Lance Rocket League. Active la détection une première fois et redémarre le jeu. Pour reconnaître ton compte, rejoins une équipe seul dans un match hors ligne ou dans un match privé en ligne sans bots. Dans un match privé, vérifie le pseudo avant de confirmer.</p>
@@ -1150,17 +1143,12 @@ view.addEventListener("click",async event=>{
  case "pack-open-cards":
   if(!await window.ladderOpenFounderCards())notify("Le dossier des cartes est indisponible.");
   break;
- case "pack-card":case "pack-season":case "pack-match":
+ case "pack-season":
   button.disabled=true;
-  try{await founderCard(action,button.dataset.id);}catch(e){notify(e);}finally{button.disabled=false;}
+  try{await exportSeasonRecap();}catch(e){notify(e);}finally{button.disabled=false;}
   break;
  case "pack-event":await doAction({action:"founder-event"});break;
  case "pack-pin":await doAction({action:"founder-clip",id:button.dataset.id});break;
- case "pack-intro":case "pack-outro":
-  button.disabled=true;
-  try{await window.ladderStyleFounderClip(button.dataset.id,action==="pack-intro"?"intro":"outro");await loadClips(true);}
-  catch(e){notify(e);}finally{button.disabled=false;}
-  break;
  case "support-select":
   supportDeletePending="";
   supportSelected=button.dataset.id;supportThread=null;paintSupport();await loadSupport();break;
@@ -1250,7 +1238,15 @@ view.addEventListener("click",async event=>{
  case "logout":packDrafts.clear();lastCardPath="";supportDeletePending="";supportSelected="";supportTickets=[];supportThread=null;supportFilter="open";stopTyping();inboxEpoch++;chatAvatars.clear();inboxState=null;readThread="";$("social-notice").hidden=true;staffResetResult=null;ownerMatches=[];ownerQuery="";await window.ladderLogout();game={...game,signed:false};socialGeneration++;profileRequest++;playerCard=null;socialData={};socialPeer="";socialQuery="";accountFilter="";state=null;page="overview";registration=false;paintInbox();render();break;
  case "stats-doc":window.ladderOpen("https://www.rocketleague.com/developer/stats-api?lang=fr");break;
  case "activate-account":await switchGameAccount(button.dataset.id,button);break;
- case "remove-account":await doAction({action:"remove-account",id:button.dataset.id});break;
+ case "remove-account":case "restore-account":
+  button.disabled=true;
+  try{
+   await window.ladderAction({action,id:button.dataset.id});
+   accountFilter="";
+   await refresh(true);
+   notify(action==="restore-account"?"Compte réassocié. Son historique est disponible.":"Compte archivé. Son historique est conservé.");
+  }catch(e){notify(e);}finally{button.disabled=false;}
+  break;
  case "clear-avatar":await doAction({action:"profile-media",kind:"avatar",avatar:""});break;
  case "clear-banner":await doAction({action:"profile-media",kind:"banner",banner:""});break;
  case "chat":case "mates":lfg=action==="mates";replyTo="";render();break;

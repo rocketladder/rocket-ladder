@@ -127,25 +127,54 @@ func (c *ClipRecorder) hotkey(view webview2.WebView, combo string) error {
 	_ = os.WriteFile(c.config, data, 0600)
 	return nil
 }
-func ffmpegPath() string {
+func ffmpegCandidates() []string {
+	var candidates []string
+	if exe, err := os.Executable(); err == nil {
+		path := filepath.Join(filepath.Dir(exe), "ffmpeg.exe")
+		if _, err := os.Stat(path); err == nil {
+			candidates = append(candidates, path)
+		}
+	}
 	if path, err := exec.LookPath("ffmpeg.exe"); err == nil {
-		return path
+		candidates = append(candidates, path)
 	}
-	exe, err := os.Executable()
-	if err == nil {
-		p := filepath.Join(filepath.Dir(exe), "ffmpeg.exe")
-		if _, e := os.Stat(p); e == nil {
-			return p
-		}
-	}
-	local := os.Getenv("LOCALAPPDATA")
-	if local != "" {
+	if local := os.Getenv("LOCALAPPDATA"); local != "" {
 		matches, _ := filepath.Glob(filepath.Join(local, "Microsoft", "WinGet", "Packages", "Gyan.FFmpeg*", "*", "bin", "ffmpeg.exe"))
-		if len(matches) > 0 {
-			return matches[0]
-		}
+		sort.Sort(sort.Reverse(sort.StringSlice(matches)))
+		candidates = append(candidates, matches...)
+	}
+	return candidates
+}
+
+func ffmpegPath() string {
+	if candidates := ffmpegCandidates(); len(candidates) > 0 {
+		return candidates[0]
 	}
 	return ""
+}
+
+func captureEncoder() (string, error) {
+	candidates := ffmpegCandidates()
+	if len(candidates) == 0 {
+		return "", errors.New("Installe FFmpeg 8.1 ou plus récent avec la capture gfxcapture.")
+	}
+	for _, path := range candidates {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		probe := exec.CommandContext(ctx, path, "-hide_banner", "-filters")
+		probe.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+		out, err := probe.Output()
+		cancel()
+		if err != nil {
+			continue
+		}
+		for _, line := range strings.Split(string(out), "\n") {
+			fields := strings.Fields(line)
+			if len(fields) > 0 && (fields[0] == "gfxcapture" || len(fields) > 1 && fields[1] == "gfxcapture") {
+				return path, nil
+			}
+		}
+	}
+	return "", errors.New("FFmpeg est trop ancien ou ne fournit pas gfxcapture. Mets à jour l’encodeur.")
 }
 
 var windowSearch struct {
@@ -249,10 +278,15 @@ func (c *ClipRecorder) syncGame(hwnd uintptr, quality clipQuality) {
 }
 
 func (c *ClipRecorder) startLocked(hwnd uintptr, q clipQuality) (bool, error) {
-	ffmpeg := ffmpegPath()
-	if ffmpeg == "" {
-		return false, errors.New("FFmpeg est requis. Installe l’encodeur, puis relance Rocket Ladder.")
+	ffmpeg, err := captureEncoder()
+	if err != nil {
+		return false, err
 	}
+	audio, format, err := startLoopback()
+	if err != nil {
+		return false, err
+	}
+	defer audio.Close()
 	if err := os.MkdirAll(c.cache, 0700); err != nil {
 		return false, err
 	}
@@ -266,12 +300,17 @@ func (c *ClipRecorder) startLocked(hwnd uintptr, q clipQuality) (bool, error) {
 		return false, err
 	}
 	fps := fmt.Sprint(q.fps)
-	filter := fmt.Sprintf("scale=%d:%d:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=%d:%d:(ow-iw)/2:(oh-ih)/2,setsar=1", q.width, q.height, q.width, q.height)
-	cmd := exec.Command(ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-f", "gdigrab", "-draw_mouse", "0", "-framerate", fps,
-		"-i", fmt.Sprintf("hwnd=%d", hwnd), "-an", "-vf", filter, "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+	video := fmt.Sprintf("gfxcapture=hwnd=%d:capture_cursor=0:max_framerate=%d:width=%d:height=%d:resize_mode=scale_aspect,hwdownload,format=bgra,setpts=PTS-STARTPTS,fps=%d,format=yuv420p[v]",
+		hwnd, q.fps, q.width, q.height, q.fps)
+	cmd := exec.Command(ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
+		"-thread_queue_size", "64", "-f", format.encoding, "-ar", fmt.Sprint(format.rate), "-ac", fmt.Sprint(format.channels),
+		"-probesize", "32", "-analyzeduration", "0", "-i", "pipe:0",
+		"-filter_complex", video, "-map", "[v]", "-map", "0:a:0", "-c:a", "aac", "-b:a", "160k", "-ac", "2", "-shortest",
+		"-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
 		"-g", fps, "-keyint_min", fps, "-sc_threshold", "0", "-f", "segment", "-segment_time", "1", "-segment_wrap", "45",
 		"-segment_list_size", "42", "-segment_list_flags", "+live", "-segment_list_type", "csv", "-segment_list", "segments.csv",
 		"-segment_format", "mpegts", "-reset_timestamps", "1", "part-%02d.ts")
+	cmd.Stdin = audio
 	cmd.Dir = work
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	cmd.Stderr = log
@@ -280,7 +319,7 @@ func (c *ClipRecorder) startLocked(hwnd uintptr, q clipQuality) (bool, error) {
 		_ = os.RemoveAll(work)
 		return false, err
 	}
-	c.cmd, c.work, c.status = cmd, work, "Tampon de capture actif · vidéo de la fenêtre Rocket League"
+	c.cmd, c.work, c.status = cmd, work, "Tampon actif · image Rocket League et son de la sortie Windows"
 	go func() {
 		err := cmd.Wait()
 		_ = log.Close()

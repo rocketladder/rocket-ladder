@@ -60,30 +60,31 @@ type Point struct {
 	Elo  int    `json:"elo"`
 }
 type User struct {
-	BanUntil     int64             `json:"ban_until,omitempty"`
-	BanReason    string            `json:"ban_reason,omitempty"`
-	MuteUntil    int64             `json:"mute_until,omitempty"`
-	StaffNotices []StaffNotice     `json:"staff_notices,omitempty"`
-	ShareGame    bool              `json:"share_game,omitempty"`
-	StaffBadge   string            `json:"staff_badge,omitempty"`
-	Founder      FounderPack       `json:"founder"`
-	ID           string            `json:"id"`
-	Name         string            `json:"name"`
-	Title        string            `json:"title,omitempty"`
-	CustomTitle  string            `json:"custom_title,omitempty"`
-	Email        string            `json:"email"`
-	Password     string            `json:"password"`
-	Role         string            `json:"role"`
-	Accounts     []Account         `json:"accounts"`
-	Avatar       string            `json:"avatar,omitempty"`
-	Banner       string            `json:"banner,omitempty"`
-	AvatarGIF    string            `json:"avatar_gif,omitempty"`
-	BannerGIF    string            `json:"banner_gif,omitempty"`
-	Game         Account           `json:"game"`
-	Live         bool              `json:"live"`
-	Ratings      map[string]Rating `json:"ratings"`
-	Performances []Performance     `json:"performances"`
-	Progress     []Point           `json:"progress"`
+	BanUntil         int64                      `json:"ban_until,omitempty"`
+	BanReason        string                     `json:"ban_reason,omitempty"`
+	MuteUntil        int64                      `json:"mute_until,omitempty"`
+	StaffNotices     []StaffNotice              `json:"staff_notices,omitempty"`
+	ShareGame        bool                       `json:"share_game,omitempty"`
+	StaffBadge       string                     `json:"staff_badge,omitempty"`
+	Founder          FounderPack                `json:"founder"`
+	ID               string                     `json:"id"`
+	Name             string                     `json:"name"`
+	Title            string                     `json:"title,omitempty"`
+	CustomTitle      string                     `json:"custom_title,omitempty"`
+	Email            string                     `json:"email"`
+	Password         string                     `json:"password"`
+	Role             string                     `json:"role"`
+	Accounts         []Account                  `json:"accounts"`
+	Avatar           string                     `json:"avatar,omitempty"`
+	Banner           string                     `json:"banner,omitempty"`
+	AvatarGIF        string                     `json:"avatar_gif,omitempty"`
+	BannerGIF        string                     `json:"banner_gif,omitempty"`
+	Game             Account                    `json:"game"`
+	Live             bool                       `json:"live"`
+	Ratings          map[string]Rating          `json:"ratings"`
+	ArchivedAccounts map[string]ArchivedAccount `json:"archived_accounts,omitempty"`
+	Performances     []Performance              `json:"performances"`
+	Progress         []Point                    `json:"progress"`
 }
 type Session struct {
 	User  string
@@ -179,6 +180,7 @@ func openStore(path string) (*Store, error) {
 		if len(u.Accounts) == 0 && u.Game.ID != "" {
 			u.Accounts = []Account{u.Game}
 		}
+		u.archiveLegacyAccounts()
 	}
 	return s, nil
 }

@@ -5,7 +5,7 @@ import (
 	"strconv"
 )
 
-const appVersion = "1.0.26"
+const appVersion = "1.0.29"
 
 var releaseTag = regexp.MustCompile(`^v?([0-9]{1,6})\.([0-9]{1,6})\.([0-9]{1,6})$`)
 

@@ -379,7 +379,7 @@ func (a *API) dashboard(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-		result = map[string]any{"paypal_url": paymentURL, "pack_payments": payments, "season_start": since, "season_recap": map[string]int{"wins": seasonWins, "played": seasonPlayed, "best_elo": seasonBest}, "chat_founders": founders, "chat_staff": chatStaff, "theme": d.Theme, "league_history": history, "disputes": disputes, "profile": map[string]any{"can_claim_direction": a.canClaimDirection(d, u), "staff_notices": u.StaffNotices, "mute_until": u.MuteUntil, "id": id, "name": u.Name, "role": u.Role, "title": u.Title, "custom_title": u.CustomTitle, "staff_badges": staffBadges(u), "founder": founderView(u), "game": u.Game, "accounts": u.Accounts, "verified_accounts": verified, "avatar": effectiveAvatar(u), "banner": effectiveBanner(u), "live": u.Live, "ratings": u.Ratings},
+		result = map[string]any{"paypal_url": paymentURL, "pack_payments": payments, "season_start": since, "season_recap": map[string]int{"wins": seasonWins, "played": seasonPlayed, "best_elo": seasonBest}, "chat_founders": founders, "chat_staff": chatStaff, "theme": d.Theme, "league_history": history, "disputes": disputes, "profile": map[string]any{"can_claim_direction": a.canClaimDirection(d, u), "staff_notices": u.StaffNotices, "mute_until": u.MuteUntil, "id": id, "name": u.Name, "role": u.Role, "title": u.Title, "custom_title": u.CustomTitle, "staff_badges": staffBadges(u), "founder": founderView(u), "game": u.Game, "accounts": u.Accounts, "archived_accounts": u.archivedAccountCards(), "verified_accounts": verified, "avatar": effectiveAvatar(u), "banner": effectiveBanner(u), "live": u.Live, "ratings": u.Ratings},
 			"modes": modes, "counts": counts, "queue": waiting, "leaderboards": ladder, "match": current,
 			"history": u.Performances, "progress": u.Progress, "messages": d.Messages, "live_players": rooms}
 	})
@@ -451,10 +451,21 @@ func (a *API) action(w http.ResponseWriter, r *http.Request) {
 					return err
 				}
 			}
-		case "link-account":
-			if err := linkAccount(d, u, in); err != nil {
-				return err
+		case "link-account", "detect-account", "confirm-game-account":
+			if in.Action != "confirm-game-account" {
+				key := accountKey(Account{Platform: strings.ToLower(in.Platform), ID: strings.ToLower(strings.TrimSpace(in.ID))})
+				if _, archived := u.ArchivedAccounts[key]; archived {
+					return errors.New("Compte archivé. Réassocie-le depuis ton profil pour retrouver son historique.")
+				}
 			}
+			return linkAccount(d, u, in)
+		case "restore-account":
+			entry, ok := u.ArchivedAccounts[in.ID]
+			if !ok {
+				return errors.New("Compte archivé introuvable.")
+			}
+			account := entry.Account
+			return linkAccount(d, u, Action{Platform: account.Platform, ID: account.ID, Handle: account.Handle})
 		case "switch-account":
 			key := in.ID
 			for _, a := range u.Accounts {
@@ -480,6 +491,7 @@ func (a *API) action(w http.ResponseWriter, r *http.Request) {
 						}
 						delete(d.Subjects, in.ID)
 					}
+					u.archiveAccount(a)
 					u.Accounts = append(u.Accounts[:j], u.Accounts[j+1:]...)
 					if accountKey(u.Game) == in.ID {
 						u.Game = Account{}
@@ -717,10 +729,7 @@ func (a *API) action(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			p.Mode = trim(p.Mode, 25)
-			u.Performances = append(u.Performances, p)
-			if len(u.Performances) > 500 {
-				u.Performances = u.Performances[len(u.Performances)-500:]
-			}
+			u.recordPerformance(p)
 		case "live":
 			if !u.Live {
 				return nil
@@ -873,6 +882,7 @@ func linkAccount(d *Data, u *User, in Action) error {
 		if accountKey(a) == key {
 			u.Accounts[j] = account
 			u.Game = account
+			u.restoreAccountHistory(key)
 			return nil
 		}
 	}
@@ -881,6 +891,7 @@ func linkAccount(d *Data, u *User, in Action) error {
 	}
 	u.Accounts = append(u.Accounts, account)
 	u.Game = account
+	u.restoreAccountHistory(key)
 	return nil
 }
 func validProfileImage(image, kind string) bool {
