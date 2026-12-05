@@ -156,6 +156,7 @@ func (a *API) route(m *http.ServeMux) {
 	m.HandleFunc("GET /api/social/profile", a.publicProfile)
 	m.HandleFunc("GET /api/social/inbox", a.inbox)
 	m.HandleFunc("GET /api/support", a.support)
+	m.HandleFunc("GET /api/clip-entitlement", a.clipEntitlement)
 	m.HandleFunc("POST /api/social/typing", a.typing)
 	m.HandleFunc("POST /api/presence", a.heartbeat)
 }
@@ -428,7 +429,7 @@ func (a *API) action(w http.ResponseWriter, r *http.Request) {
 			return staffSanction(d, u, in)
 		case "staff-profile":
 			return staffEditProfile(d, u, in)
-		case "support-open", "support-reply", "support-claim", "support-close", "support-reopen":
+		case "support-open", "support-reply", "support-claim", "support-close", "support-reopen", "support-delete":
 			return supportAction(d, u, in)
 		case "social-privacy", "friend-request", "friend-accept", "friend-remove", "friend-block", "friend-unblock", "direct-message", "direct-read":
 			return socialAction(d, u, in)
@@ -936,4 +937,20 @@ func effectiveBanner(u *User) string {
 		return u.BannerGIF
 	}
 	return u.Banner
+}
+
+func (a *API) clipEntitlement(w http.ResponseWriter, r *http.Request) {
+	id := a.auth(r)
+	if id == "" {
+		problem(w, http.StatusUnauthorized, "Session expirée.")
+		return
+	}
+	var active bool
+	var expires int64
+	a.Store.read(func(d Data) {
+		if u := d.Users[id]; activeFounder(u) && !banned(u) {
+			active, expires = true, u.Founder.ExpiresAt
+		}
+	})
+	response(w, map[string]any{"active": active, "expires_at": expires})
 }

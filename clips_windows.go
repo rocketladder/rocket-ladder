@@ -37,6 +37,9 @@ type ClipRecorder struct {
 	work                  string
 	busy                  bool
 	status                string
+	window                uintptr
+	quality               clipQuality
+	nextStart             time.Time
 }
 type ClipInfo struct {
 	Name string `json:"name"`
@@ -185,22 +188,70 @@ func gameWindow() uintptr {
 	user32.NewProc("EnumWindows").Call(findGameWindowCallback, 0)
 	return windowSearch.result
 }
-func (c *ClipRecorder) start() (bool, error) {
+
+type clipQuality struct{ width, height, fps int }
+
+func captureQuality(premium bool) clipQuality {
+	if premium {
+		return clipQuality{1920, 1080, 60}
+	}
+	return clipQuality{1280, 720, 30}
+}
+
+func (c *ClipRecorder) watchGame(ctx context.Context, enabled func() (bool, bool)) {
+	ticker := time.NewTicker(2 * time.Second)
+	defer ticker.Stop()
+	for {
+		allow, premium := enabled()
+		var hwnd uintptr
+		if allow {
+			hwnd = gameWindow()
+		}
+		c.syncGame(hwnd, captureQuality(premium))
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+func (c *ClipRecorder) syncGame(hwnd uintptr, quality clipQuality) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.cmd != nil {
-		return true, nil
+	if hwnd == 0 {
+		if c.cmd != nil {
+			c.stopLocked()
+		}
+		if !c.busy {
+			c.status = "Démarrage automatique au lancement de Rocket League."
+		}
+		c.window = 0
+		return
+	}
+	if c.cmd != nil && c.window == hwnd && c.quality == quality {
+		return
 	}
 	if c.busy {
-		return false, errors.New("Attends la fin de l’export du clip.")
+		return
 	}
+	if c.cmd != nil {
+		c.stopLocked()
+	}
+	if c.window == hwnd && c.quality == quality && time.Now().Before(c.nextStart) {
+		return
+	}
+	c.window, c.quality = hwnd, quality
+	c.nextStart = time.Now().Add(10 * time.Second)
+	if _, err := c.startLocked(hwnd, quality); err != nil {
+		c.status = err.Error()
+	}
+}
+
+func (c *ClipRecorder) startLocked(hwnd uintptr, q clipQuality) (bool, error) {
 	ffmpeg := ffmpegPath()
 	if ffmpeg == "" {
 		return false, errors.New("FFmpeg est requis. Installe l’encodeur, puis relance Rocket Ladder.")
-	}
-	hwnd := gameWindow()
-	if hwnd == 0 {
-		return false, errors.New("Ouvre Rocket League en mode fenêtré ou sans bordure.")
 	}
 	if err := os.MkdirAll(c.cache, 0700); err != nil {
 		return false, err
@@ -214,9 +265,11 @@ func (c *ClipRecorder) start() (bool, error) {
 		_ = os.RemoveAll(work)
 		return false, err
 	}
-	cmd := exec.Command(ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-f", "gdigrab", "-draw_mouse", "0", "-framerate", "30",
-		"-i", fmt.Sprintf("hwnd=%d", hwnd), "-an", "-vf", "scale=1280:-2", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
-		"-g", "30", "-keyint_min", "30", "-sc_threshold", "0", "-f", "segment", "-segment_time", "1", "-segment_wrap", "45",
+	fps := fmt.Sprint(q.fps)
+	filter := fmt.Sprintf("scale=%d:%d:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=%d:%d:(ow-iw)/2:(oh-ih)/2,setsar=1", q.width, q.height, q.width, q.height)
+	cmd := exec.Command(ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-f", "gdigrab", "-draw_mouse", "0", "-framerate", fps,
+		"-i", fmt.Sprintf("hwnd=%d", hwnd), "-an", "-vf", filter, "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+		"-g", fps, "-keyint_min", fps, "-sc_threshold", "0", "-f", "segment", "-segment_time", "1", "-segment_wrap", "45",
 		"-segment_list_size", "42", "-segment_list_flags", "+live", "-segment_list_type", "csv", "-segment_list", "segments.csv",
 		"-segment_format", "mpegts", "-reset_timestamps", "1", "part-%02d.ts")
 	cmd.Dir = work
@@ -256,13 +309,18 @@ func (c *ClipRecorder) start() (bool, error) {
 func (c *ClipRecorder) stop() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.stopLocked()
+	return true
+}
+
+func (c *ClipRecorder) stopLocked() {
 	if c.cmd != nil {
 		_ = c.cmd.Process.Kill()
 		c.cmd = nil
 	}
 	c.status = "Capture arrêtée"
-	return true
 }
+
 func (c *ClipRecorder) captureHotkey() {
 	c.mu.Lock()
 	running, busy := c.cmd != nil, c.busy
@@ -271,11 +329,6 @@ func (c *ClipRecorder) captureHotkey() {
 		return
 	}
 	if !running {
-		if _, err := c.start(); err != nil {
-			c.mu.Lock()
-			c.status = err.Error()
-			c.mu.Unlock()
-		}
 		return
 	}
 	if _, err := c.save(); err != nil {
@@ -291,7 +344,7 @@ func (c *ClipRecorder) save() (ClipInfo, error) {
 	c.mu.Lock()
 	if c.cmd == nil || c.busy {
 		c.mu.Unlock()
-		return ClipInfo{}, errors.New("Démarre le tampon ou attends la fin de l’export en cours.")
+		return ClipInfo{}, errors.New("La capture automatique se prépare ou un export est déjà en cours.")
 	}
 	work := c.work
 	c.busy = true
@@ -313,6 +366,9 @@ func (c *ClipRecorder) save() (ClipInfo, error) {
 	}()
 	clip, err := c.export(work)
 	finalErr = err
+	if err == nil {
+		go func() { windows.NewLazySystemDLL("kernel32.dll").NewProc("Beep").Call(880, 130) }()
+	}
 	return clip, err
 }
 func (c *ClipRecorder) export(work string) (ClipInfo, error) {
@@ -322,7 +378,7 @@ func (c *ClipRecorder) export(work string) (ClipInfo, error) {
 	}
 	rows, _ := csv.NewReader(src).ReadAll()
 	_ = src.Close()
-	if len(rows) < 2 {
+	if len(rows) < 1 {
 		return ClipInfo{}, errors.New("Le tampon enregistre encore ses premiers instants.")
 	}
 	if len(rows) > 30 {
@@ -350,7 +406,7 @@ func (c *ClipRecorder) export(work string) (ClipInfo, error) {
 		fmt.Fprintf(&playlist, "file '%s'\n", name)
 		count++
 	}
-	if count < 2 {
+	if count < 1 {
 		return ClipInfo{}, errors.New("Segments de capture insuffisants.")
 	}
 	if err = os.WriteFile(filepath.Join(export, "concat.txt"), []byte(playlist.String()), 0600); err != nil {
@@ -402,7 +458,7 @@ func (c *ClipRecorder) state() map[string]any {
 	if len(clips) > 60 {
 		clips = clips[:60]
 	}
-	return map[string]any{"key": c.key, "status": c.status, "running": c.cmd != nil, "busy": c.busy, "folder": c.folder, "clips": clips, "encoder": ffmpegPath() != ""}
+	return map[string]any{"key": c.key, "status": c.status, "running": c.cmd != nil, "quality": fmt.Sprintf("%dp · %d FPS", c.quality.height, c.quality.fps), "busy": c.busy, "folder": c.folder, "clips": clips, "encoder": ffmpegPath() != ""}
 }
 func (c *ClipRecorder) open(name string) bool {
 	path := c.folder
@@ -412,6 +468,10 @@ func (c *ClipRecorder) open(name string) bool {
 		}
 		path = filepath.Join(c.folder, name)
 	}
+	return openCapturePath(path)
+}
+
+func openCapturePath(path string) bool {
 	if _, err := os.Stat(path); err != nil {
 		return false
 	}

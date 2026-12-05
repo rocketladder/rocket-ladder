@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"image/png"
 	"io"
 	"io/fs"
@@ -38,6 +39,8 @@ type Desktop struct {
 	community, communityError string
 	communityLoading          bool
 	Session                   Credentials
+	clipPremiumUntil          int64
+	lastCardFolder            string
 	View                      webview2.WebView
 	game                      GameState
 	account                   Account
@@ -133,6 +136,7 @@ func (d *Desktop) saveSession(rawURL, token string) {
 		rawURL = "local"
 	}
 	d.Session = Credentials{rawURL, token}
+	d.clipPremiumUntil = 0
 	d.account = Account{}
 	d.detectionMessage = ""
 	d.live = false
@@ -268,16 +272,82 @@ func (d *Desktop) saveFounderCard(encoded string) (string, error) {
 	if err != nil || config.Width != 1200 || config.Height != 675 {
 		return "", errors.New("Dimensions de carte invalides.")
 	}
-	dir, err := windows.KnownFolderPath(windows.FOLDERID_Pictures, 0)
-	if err != nil {
-		return "", err
+	name := "Rocket-Ladder-" + time.Now().Format("2006-01-02_15-04-05") + "-" + secret(3) + ".png"
+	pictures, _ := windows.KnownFolderPath(windows.FOLDERID_Pictures, 0)
+	fallback := filepath.Join(filepath.Dir(d.file), "Cartes")
+	dirs := []string{fallback}
+	if pictures != "" {
+		dirs = append([]string{filepath.Join(pictures, "Rocket Ladder")}, dirs...)
 	}
-	dir = filepath.Join(dir, "Rocket Ladder")
-	if err = os.MkdirAll(dir, 0700); err != nil {
-		return "", err
+	for _, dir := range dirs {
+		if err = os.MkdirAll(dir, 0700); err != nil {
+			continue
+		}
+		out := filepath.Join(dir, name)
+		if err = os.WriteFile(out, raw, 0600); err != nil {
+			continue
+		}
+		d.mu.Lock()
+		d.lastCardFolder = dir
+		d.mu.Unlock()
+		return out, nil
 	}
-	out := filepath.Join(dir, "Rocket-Ladder-"+time.Now().Format("2006-01-02_15-04-05")+"-"+secret(3)+".png")
-	return out, os.WriteFile(out, raw, 0600)
+	return "", fmt.Errorf("Impossible d’enregistrer la carte dans Images ou dans le dossier Rocket Ladder : %w", err)
+}
+
+func (d *Desktop) openFounderCards() bool {
+	d.mu.Lock()
+	dir := d.lastCardFolder
+	d.mu.Unlock()
+	if dir == "" {
+		return false
+	}
+	return openCapturePath(dir)
+}
+
+func (d *Desktop) captureAccess() (bool, bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.Session.Token != "" && d.Session.URL == d.community, d.clipPremiumUntil > now()
+}
+
+func (d *Desktop) setClipEntitlementLocked(active bool, expires int64) {
+	d.clipPremiumUntil = 0
+	if active {
+		d.clipPremiumUntil = now() + 35
+		if expires > 0 {
+			d.clipPremiumUntil = min(d.clipPremiumUntil, expires)
+		}
+	}
+}
+
+func (d *Desktop) pollCaptureAccess(ctx context.Context) {
+	ticker := time.NewTicker(15 * time.Second)
+	defer ticker.Stop()
+	for {
+		d.mu.Lock()
+		session, community := d.Session, d.community
+		d.mu.Unlock()
+		if session.Token != "" && session.URL == community {
+			raw, err := d.request(ctx, session.URL, "clip-entitlement", session.Token, nil)
+			var pack struct {
+				Active    bool
+				ExpiresAt int64 `json:"expires_at"`
+			}
+			if err == nil && json.Unmarshal(raw, &pack) == nil {
+				d.mu.Lock()
+				if d.Session == session {
+					d.setClipEntitlementLocked(pack.Active, pack.ExpiresAt)
+				}
+				d.mu.Unlock()
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
 }
 
 func (d *Desktop) dashboard() (json.RawMessage, error) {
@@ -296,17 +366,21 @@ func (d *Desktop) dashboard() (json.RawMessage, error) {
 	if err == nil {
 		var summary struct {
 			Profile struct {
-				Game Account
-				Live bool
+				Game    Account
+				Live    bool
+				Founder FounderPack
 			}
 			Match *struct{ ID string }
 		}
 		if json.Unmarshal(data, &summary) == nil {
 			d.mu.Lock()
-			d.account, d.live = summary.Profile.Game, summary.Profile.Live
-			d.rankedMatch = ""
-			if summary.Match != nil {
-				d.rankedMatch = summary.Match.ID
+			if d.Session == session {
+				d.account, d.live = summary.Profile.Game, summary.Profile.Live
+				d.rankedMatch = ""
+				if summary.Match != nil {
+					d.rankedMatch = summary.Match.ID
+				}
+				d.setClipEntitlementLocked(summary.Profile.Founder.Active, summary.Profile.Founder.ExpiresAt)
 			}
 			d.mu.Unlock()
 		}
@@ -362,6 +436,7 @@ func (d *Desktop) logout() bool {
 
 func (d *Desktop) clearSessionLocked() {
 	d.Session = Credentials{}
+	d.clipPremiumUntil = 0
 	d.account = Account{}
 	d.detectionMessage = ""
 	d.live = false
@@ -519,6 +594,7 @@ func main() {
 		"ladderUpdateInstall":    func() (bool, error) { return updater.install(view) },
 		"ladderStyleFounderClip": func(name, placement string) (bool, error) { return d.styleFounderClip(clips, name, placement) },
 		"ladderSaveFounderCard":  d.saveFounderCard,
+		"ladderOpenFounderCards": d.openFounderCards,
 		"ladderPublicProfile": func(id string) (json.RawMessage, error) {
 			return d.sessionRequest("social/profile?id="+url.QueryEscape(id), nil)
 		},
@@ -550,8 +626,8 @@ func main() {
 		},
 		"ladderAction":    func(a map[string]any) (json.RawMessage, error) { return d.sessionRequest("action", a) },
 		"ladderOpen":      openExternal,
-		"ladderClipState": clips.state, "ladderClipStart": clips.start, "ladderClipStop": clips.stop,
-		"ladderClipSave": clips.save, "ladderClipOpen": clips.open,
+		"ladderClipState": clips.state,
+		"ladderClipSave":  clips.save, "ladderClipOpen": clips.open,
 		"ladderClipKey": func(combo string) (bool, error) { err := clips.hotkey(view, combo); return err == nil, err },
 		"ladderQuit":    func() bool { view.Terminate(); return true },
 		"ladderStatus": func() map[string]any {
@@ -572,6 +648,8 @@ func main() {
 	view.Navigate(d.loopback + prefix)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	go d.pollCaptureAccess(ctx)
+	go clips.watchGame(ctx, d.captureAccess)
 	var lastDetection time.Time
 	var lastCandidate Account
 	go track(ctx, "ws://127.0.0.1:49124", func() Account { d.mu.Lock(); defer d.mu.Unlock(); return d.account },

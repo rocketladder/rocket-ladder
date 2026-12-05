@@ -42,3 +42,11 @@ Les titres et badges sont décoratifs. Les permissions viennent du rôle du comp
 L’onglet Assistance permet d’ouvrir un ticket privé. Le demandeur et l’équipe peuvent y répondre. L’équipe peut prendre en charge, fermer et rouvrir le ticket.
 
 Les limites GIF de cette version remplacent les anciennes limites : 2 Mo et 1024 × 1024 pour l’avatar, 4 Mo et 2560 × 1440 pour la bannière. Le Pack Fondateur doit être actif.
+
+## Durée du pack, capture et exports
+
+Dans Modération → Gestion des comptes, Pack actuel affiche la durée enregistrée. Appliquer la durée fixe une nouvelle échéance à partir du jour de l’activation. Prolonger ajoute la période choisie au pack temporaire actif. L’accès à vie est sans échéance. Le joueur voit le temps restant dans son profil.
+
+Avec FFmpeg installé, la capture démarre automatiquement dès qu’une fenêtre de Rocket League est détectée par l’application connectée. Le format est 720p / 30 FPS, ou 1080p / 60 FPS avec un Pack Fondateur actif. Le raccourci sauvegarde jusqu’aux 30 dernières secondes disponibles et joue une confirmation sonore après la création du clip. Le tampon a besoin d’au moins un segment avant le premier clip.
+
+Les cartes PNG sont enregistrées dans Images → Rocket Ladder, avec un dossier Cartes de Rocket Ladder en secours. Le bouton Ouvrir le dossier des cartes apparaît après l’export.

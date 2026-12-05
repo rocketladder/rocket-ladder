@@ -81,9 +81,9 @@ func founderAction(d *Data, u *User, in Action) error {
 			return errors.New("Ce profil est introuvable.")
 		}
 		switch in.Kind {
-		case "grant":
+		case "grant", "set":
 			from := time.Now().UTC()
-			if activeFounder(target) {
+			if in.Kind == "grant" && activeFounder(target) {
 				if target.Founder.Plan == "lifetime" && in.Plan != "lifetime" {
 					return errors.New("Retire d’abord le pack à vie pour changer sa durée.")
 				}

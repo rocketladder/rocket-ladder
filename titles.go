@@ -100,11 +100,12 @@ func (a *API) searchPlayers(w http.ResponseWriter, r *http.Request, permitted fu
 	query := trim(r.URL.Query().Get("q"), 70)
 	type staffResult struct {
 		PublicUser
-		BanUntil  int64         `json:"ban_until"`
-		MuteUntil int64         `json:"mute_until"`
-		Notices   []StaffNotice `json:"notices,omitempty"`
+		BanUntil      int64         `json:"ban_until"`
+		MuteUntil     int64         `json:"mute_until"`
+		Notices       []StaffNotice `json:"notices,omitempty"`
+		PackPlan      string        `json:"pack_plan,omitempty"`
+		PackExpiresAt int64         `json:"pack_expires_at,omitempty"`
 	}
-	result := func(u *User) staffResult { return staffResult{public(u), u.BanUntil, u.MuteUntil, u.StaffNotices} }
 	entries := []staffResult{}
 	allowed := false
 	a.Store.read(func(d Data) {
@@ -113,6 +114,13 @@ func (a *API) searchPlayers(w http.ResponseWriter, r *http.Request, permitted fu
 			return
 		}
 		allowed = true
+		result := func(u *User) staffResult {
+			item := staffResult{PublicUser: public(u), BanUntil: u.BanUntil, MuteUntil: u.MuteUntil, Notices: u.StaffNotices}
+			if canManagePack(owner.Role) {
+				item.PackPlan, item.PackExpiresAt = u.Founder.Plan, u.Founder.ExpiresAt
+			}
+			return item
+		}
 		if exact := d.Users[query]; exact != nil {
 			entries = append(entries, result(exact))
 			return

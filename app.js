@@ -400,6 +400,7 @@ function publicProfile(){
  ${avatar?`<img class="profile-avatar" src="${avatar}" alt="">`:`<div class="profile-avatar initial">${esc(u.name.slice(0,1).toUpperCase())}</div>`}
  ${decorMark(p.avatar_style,"pack-avatar-motif")}</div>
  <div><div class="row"><h1>${esc(u.name)}</h1>${staffBadges(u.staff_badges)}${packBadge(u.founder)}</div>
+ ${u.founder?`<p class="sub">${esc(packStatus(p.pack_plan,p.pack_expires_at,true))}</p>`:""}
  <p class="sub">ID Rocket Ladder <code>${esc(u.id)}</code></p>
  ${title||packTitle?`<div class="profile-titles"><span class="profile-titles-label">Titre</span>${title}${packTitle?`<span class="staff-title pack-title">${esc(packTitle)}</span>`:""}</div>`:""}
  <div class="row section">${commands}</div></div></div></section>
@@ -563,12 +564,11 @@ function clips(){
  view.innerHTML=`${heading("Studio de clips","Tampon vidéo Rocket Ladder pour les 30 dernières secondes de jeu.")}
  <div class="grid two"><section class="panel form capture"><h2>Capture de Rocket League</h2>
  <p class="sub">${esc(stateCap.status||"Capture arrêtée")}</p>
- <p class="muted">${stateCap.encoder?"Encodeur disponible · 720p · 30 images/s":"Installe FFmpeg et relance l’application pour activer le tampon."}</p>
- <div class="row">${stateCap.running?button("Arrêter le tampon","clip-stop"):button("Démarrer le tampon","clip-start","primary")}
- <button type="button" class="button" data-action="clip-save" ${!stateCap.running||stateCap.busy?"disabled":""}>Sauvegarder le clip</button></div>
+ <p class="muted">${stateCap.encoder?(stateCap.running?`Capture active · ${esc(stateCap.quality)}`:"Capture automatique à l’ouverture du jeu."):"Installe FFmpeg et relance Rocket Ladder."}</p>
+ <div class="row"><button type="button" class="button primary" data-action="clip-save" ${!stateCap.running||stateCap.busy?"disabled":""}>${stateCap.busy?"Export du clip…":"Sauvegarder le clip"}</button></div>
  <div class="row"><strong>Touche du clip</strong><kbd>${esc(stateCap.key||"F8")}</kbd>
  <button type="button" class="button" id="clip-key" data-action="choose-clip-key" aria-pressed="${choosingClipKey}">${choosingClipKey?"Appuie sur une touche…":"Modifier la touche"}</button></div>
- <p class="muted">${choosingClipKey?"Choisis une lettre, un chiffre ou F1–F12. Échap pour annuler.":"Premier appui : lance le tampon si besoin. Attends que la vidéo s’accumule, puis appuie à nouveau pour sauvegarder."}</p>
+ <p class="muted">${choosingClipKey?"Choisis une lettre, un chiffre ou F1–F12. Échap pour annuler.":"Appuie une fois pour sauvegarder les secondes déjà capturées. Un son confirme l’enregistrement."}</p>
  <p class="sub">Capture vidéo de la fenêtre du jeu, sans audio. Ouvre Rocket League en mode fenêtré ou sans bordure.</p>
  </section><section class="panel"><div class="row spread"><h2>Mes clips</h2>${button("Ouvrir le dossier","clip-folder")}</div>
  ${files.length?files.map(clip=>`<div class="clip-file row spread"><span>${esc(clock(clip.at))} · ${(number(clip.size)/1048576).toFixed(1)} Mo</span>
@@ -611,6 +611,13 @@ const packNumber=f=>`#${String(f.number).padStart(3,"0")}`;
 const packButton=(text,action,id)=>`<button type="button" class="button subtle" data-action="${action}" data-id="${esc(id)}">${text}</button>`;
 const paidPackPlans={"1m":"1 mois","3m":"3 mois","1y":"1 an"};
 const allPackPlans={...paidPackPlans,lifetime:"À vie"};
+const packDrafts=new Map();
+let lastCardPath="";
+function packStatus(plan,expires,active){
+ if(!active)return expires&&expires<=Date.now()/1000?"Expiré":"Inactif";
+ if(expires)return `${allPackPlans[plan]||"Pack actif"} · ${packTime(expires)} · jusqu’au ${clock(expires)}`;
+ return plan==="lifetime"?"À vie":"Actif · Sans échéance définie";
+}
 let renewalDismissed="", renewalOpened="", lastExpiryNotice="";
 function renewalKey(p){return `${p.id}:${p.founder?.expires_at||0}`;}
 function renewalWasDeclined(key){
@@ -675,7 +682,9 @@ function founderPanel(p){
  <label>Style d’ouverture et de clips<select name="kind">${packOpts(styles,f.intro)}</select></label>
  <div><button class="button primary">Enregistrer mon style</button></div></form>
  ${["winter","halloween","spring"].includes(state.theme)&&!f.events?.[state.theme]?`<div>${button(`Récupérer le style ${packStyles[state.theme]}`,"pack-event","primary")}</div>`:""}
- <div class="row">${button("Exporter ma carte joueur","pack-card")}${state.season_start?button("Exporter mon récap de saison","pack-season"):""}</div>
+ <div class="row">${button("Exporter ma carte joueur","pack-card")}${state.season_start?button("Exporter mon récap de saison","pack-season"):""}
+ ${lastCardPath?button("Ouvrir le dossier des cartes","pack-open-cards"):""}</div>
+ ${lastCardPath?`<p class="muted" role="status">Carte enregistrée · ${esc(lastCardPath)}</p>`:""}
  <div><h3>Vitrine de clips</h3>${list(f.clips).map(name=>`<div class="row">${packButton("Lire","clip-open",name)}${packButton("Retirer","pack-pin",name)} <span class="muted">${esc(name)}</span></div>`).join("")||'<p class="muted">Épingle jusqu’à trois clips depuis le Studio de clips.</p>'}</div>
  </section>`;
 }
@@ -706,8 +715,11 @@ async function founderCard(kind,id){
  text("ROCKET LADDER   /   FONDATEUR",55,65,21,color);text(title,55,144,61);
  text(p.name,55,214,44);text(subtitle,55,260,25,color);
  for(const [i,[label,value]] of lines.entries()){text(label,55,332+i*53,25,"#b6c4df");text(value,620,332+i*53,29);}
- const path=await window.ladderSaveFounderCard(canvas.toDataURL("image/png").split(",")[1]);
- notify(`Carte enregistrée · ${path}`);
+ const encoded=canvas.toDataURL("image/png");
+ if(!encoded.startsWith("data:image/png;base64,"))throw Error("La carte n’a pas pu être convertie en PNG.");
+ lastCardPath=await window.ladderSaveFounderCard(encoded.slice("data:image/png;base64,".length));
+ if(page==="profile")profile();
+ notify(`Carte enregistrée · ${lastCardPath}`);
 }
 function profile(){
  const p=state.profile,g=p.game||{},needsAccount=!g.id;
@@ -835,8 +847,10 @@ function ownerNames(){
  <p class="sub">${esc(roles[user.role]||"Joueur")} · ID <code>${esc(user.id)}</code></p>
  ${staffAccountTools(user)}
  ${packManager()?`<form class="pack-grant row" data-id="${esc(user.id)}">
- <label>Durée<select name="plan">${packOpts(allPackPlans,"1m")}</select></label>
- <button class="button">${user.founder?"Prolonger le pack":"Activer le pack"}</button></form>`:""}
+ <p class="sub">Pack actuel · ${esc(packStatus(user.pack_plan,user.pack_expires_at,user.founder))}</p>
+ <label>Durée<select name="plan">${packOpts(allPackPlans,packDrafts.get(user.id)||user.pack_plan||"1m")}</select></label>
+ <button class="button" type="submit" value="set">${user.founder?"Appliquer la durée":"Activer le pack"}</button>
+ ${user.founder&&user.pack_plan!=="lifetime"?'<button class="button subtle" type="submit" value="grant">Prolonger</button>':""}</form>`:""}
  ${canResetPlayer(user)?socialButton("Créer un code de réinitialisation","staff-reset",user):""}
  ${staffResetResult?.id===user.id&&staffResetResult.issuer===state.profile.id?`<label>Code privé · expire après 15 minutes<input readonly value="${esc(staffResetResult.code)}"></label><p class="muted">Remets le code et son identifiant au joueur après avoir vérifié son identité.</p>`:""}
  ${packManager()&&lowerRole(user)?`<form class="title-form row" data-id="${esc(user.id)}">
@@ -884,7 +898,7 @@ function render(){
   }else login();
   return;
  }
- if(!state.profile.game?.id && !["overview","profile","friends","publicProfile","support"].includes(page) && !(page==="staff" && modRole())){page="profile";}
+ if(!state.profile.game?.id && !["overview","profile","friends","publicProfile","support","community","clips"].includes(page) && !(page==="staff" && modRole())){page="profile";}
  document.querySelectorAll("nav button").forEach(button=>button.classList.toggle("selected",button.dataset.page===page));
  ({overview,history,performance:statistics,live,league,community,friends,support:supportPage,clips,profile,staff,publicProfile}[page]||overview)();
  if(page==="profile")updateDetection();
@@ -976,7 +990,7 @@ document.querySelector("nav").addEventListener("click",event=>{
  const target=event.target.closest("[data-page]");if(!target)return;
  choosingClipKey=false;
  page=target.dataset.page;
- if(state&&!state.profile.game?.id&&!["overview","profile","friends","publicProfile","support"].includes(page)&&!(page==="staff"&&modRole())){notify("Associe d’abord ton compte de jeu dans Profil.");page="profile";}
+ if(state&&!state.profile.game?.id&&!["overview","profile","friends","publicProfile","support","community","clips"].includes(page)&&!(page==="staff"&&modRole())){notify("Associe d’abord ton compte de jeu dans Profil.");page="profile";}
  render();if(page==="clips")loadClips();
 });
 $("quit").addEventListener("click",()=>window.ladderQuit());
@@ -1029,11 +1043,17 @@ view.addEventListener("submit",async event=>{
  case "owner-search":staffResetResult=null;ownerQuery=data.query;await ownerSearch();break;
  default:
    if(form.classList.contains("pack-grant")){
-    const submit=form.querySelector("button");
-    if(submit.disabled)break;
-    submit.disabled=true;
-    try{await doAction({action:"founder-access",user:form.dataset.id,kind:"grant",plan:data.plan});await ownerSearch();}
-    finally{submit.disabled=false;}
+    const buttons=[...form.querySelectorAll("button")];
+    if(buttons.some(b=>b.disabled))break;
+    buttons.forEach(b=>b.disabled=true);
+    const user=form.dataset.id, kind=event.submitter?.value==="grant"?"grant":"set";
+    packDrafts.set(user,data.plan);
+    try{
+     await window.ladderAction({action:"founder-access",user,kind,plan:data.plan});
+     packDrafts.delete(user);
+     await ownerSearch();
+     notify(`Pack enregistré · ${allPackPlans[data.plan]}.`);
+    }catch(e){notify(e);}finally{buttons.forEach(b=>b.disabled=false);}
    }
    if(form.classList.contains("staff-sanction")){
     await doAction({action:"staff-sanction",user:form.dataset.id,kind:data.kind,minutes:number(data.minutes),text:data.text});await ownerSearch();
@@ -1064,6 +1084,9 @@ view.addEventListener("input",event=>{
  typingTimer=setTimeout(stopTyping,3500);
 });
 view.addEventListener("change",async event=>{
+ if(event.target.name==="plan"&&event.target.form?.classList.contains("pack-grant")){
+  packDrafts.set(event.target.form.dataset.id,event.target.value);
+ }
  if(event.target.id==="social-share"){
   try{await window.ladderAction({action:"social-privacy",live:event.target.checked});await reloadSocial();}
   catch(e){notify(e);paintSocial();}
@@ -1124,6 +1147,9 @@ view.addEventListener("click",async event=>{
   try{await doAction({action:"founder-access",user:button.dataset.id,kind:"revoke"});await ownerSearch();}
   finally{button.disabled=false;}
   break;
+ case "pack-open-cards":
+  if(!await window.ladderOpenFounderCards())notify("Le dossier des cartes est indisponible.");
+  break;
  case "pack-card":case "pack-season":case "pack-match":
   button.disabled=true;
   try{await founderCard(action,button.dataset.id);}catch(e){notify(e);}finally{button.disabled=false;}
@@ -1136,9 +1162,15 @@ view.addEventListener("click",async event=>{
   catch(e){notify(e);}finally{button.disabled=false;}
   break;
  case "support-select":
+  supportDeletePending="";
   supportSelected=button.dataset.id;supportThread=null;paintSupport();await loadSupport();break;
  case "support-filter":
   supportFilter=button.dataset.id;paintSupport();break;
+ case "support-delete-prompt":case "support-delete-cancel":
+  supportDeletePending=action==="support-delete-prompt"?supportSelected:"";paintSupport();break;
+ case "support-delete":
+  if(supportDeletePending===supportSelected)await submitSupport(button,{action,id:supportSelected});
+  break;
  case "support-claim":case "support-close":case "support-reopen":
   await submitSupport(button,{action,id:supportSelected});break;
  case "staff-clear-avatar":case "staff-clear-banner":
@@ -1215,7 +1247,7 @@ view.addEventListener("click",async event=>{
   break;
  case "account-history":
   accountFilter=button.dataset.id;page="history";render();break;
- case "logout":supportSelected="";supportTickets=[];supportThread=null;supportFilter="open";stopTyping();inboxEpoch++;chatAvatars.clear();inboxState=null;readThread="";$("social-notice").hidden=true;staffResetResult=null;ownerMatches=[];ownerQuery="";await window.ladderLogout();game={...game,signed:false};socialGeneration++;profileRequest++;playerCard=null;socialData={};socialPeer="";socialQuery="";accountFilter="";state=null;page="overview";registration=false;paintInbox();render();break;
+ case "logout":packDrafts.clear();lastCardPath="";supportDeletePending="";supportSelected="";supportTickets=[];supportThread=null;supportFilter="open";stopTyping();inboxEpoch++;chatAvatars.clear();inboxState=null;readThread="";$("social-notice").hidden=true;staffResetResult=null;ownerMatches=[];ownerQuery="";await window.ladderLogout();game={...game,signed:false};socialGeneration++;profileRequest++;playerCard=null;socialData={};socialPeer="";socialQuery="";accountFilter="";state=null;page="overview";registration=false;paintInbox();render();break;
  case "stats-doc":window.ladderOpen("https://www.rocketleague.com/developer/stats-api?lang=fr");break;
  case "activate-account":await switchGameAccount(button.dataset.id,button);break;
  case "remove-account":await doAction({action:"remove-account",id:button.dataset.id});break;
@@ -1224,9 +1256,8 @@ view.addEventListener("click",async event=>{
  case "chat":case "mates":lfg=action==="mates";replyTo="";render();break;
  case "reply-chat":replyTo=button.dataset.id;updateChat();$("message")?.elements.text.focus();break;
  case "clear-reply":replyTo="";updateChat();break;
- case "clip-start":case "clip-stop":case "clip-save":
-  try{const method={"clip-start":window.ladderClipStart,"clip-stop":window.ladderClipStop,"clip-save":window.ladderClipSave}[action];
-    button.disabled=true;await method();notify(action==="clip-save"?"Clip enregistré.":"Capture mise à jour.");}
+ case "clip-save":
+  try{button.disabled=true;await window.ladderClipSave();notify("Clip enregistré.");}
   catch(e){notify(e);}finally{await loadClips(true);}break;
  case "clip-folder":case "clip-open":
   if(!await window.ladderClipOpen(button.dataset.id||""))notify("Aucun clip ou dossier disponible.");
@@ -1325,7 +1356,7 @@ async function startStudio(){
 }
 
 const supportCategories={account:"Compte et profil",technical:"Problème technique",moderation:"Modération",other:"Autre demande"};
-let supportSelected="",supportFilter="open",supportTickets=[],supportThread=null,supportLoading=false,supportViewer="";
+let supportSelected="",supportDeletePending="",supportFilter="open",supportTickets=[],supportThread=null,supportLoading=false,supportViewer="";
 function supportPage(){
  const viewer=`${state.profile.id}:${state.profile.role}`;
  if(supportViewer!==viewer){
@@ -1360,7 +1391,8 @@ function paintSupport(){
  const t=supportThread;
  const details=t?`<div class="row spread"><h2>${esc(t.subject)}</h2><span class="chip">${t.closed?"Fermée":t.assigned?"Prise en charge":"En attente"}</span></div>
  <p class="sub">${esc(supportCategories[t.category])} · #${esc(t.id)}${t.assigned_name?` · Suivie par ${esc(t.assigned_name)}`:""}</p>
- ${supportRole()?`<div class="row section">${t.closed?button("Rouvrir","support-reopen"):button("Prendre en charge","support-claim")+button("Fermer","support-close")}</div>`:""}
+ ${supportRole()?`<div class="row section">${t.closed?button("Rouvrir","support-reopen")+button("Supprimer","support-delete-prompt","subtle"):button("Prendre en charge","support-claim")+button("Fermer","support-close")}</div>`:""}
+ ${supportRole()&&t.closed&&supportDeletePending===t.id?`<div class="form section"><p>Supprimer définitivement cette demande et ses messages ?</p><div class="row">${button("Confirmer la suppression","support-delete")}${button("Annuler","support-delete-cancel")}</div></div>`:""}
  <div class="support-messages section">${list(t.messages).map(m=>`<article><div class="row spread"><strong>${esc(m.name)} ${m.staff?'<span class="chip">Équipe</span>':""}</strong><small class="muted">${esc(clock(m.at))}</small></div><p>${esc(m.text)}</p></article>`).join("")}</div>`
  :`<h2>${supportSelected?"Chargement…":"Ouvre une demande"}</h2><p class="sub">Choisis une conversation dans la liste ou contacte l’équipe avec le formulaire.</p>`;
  if(box.dataset.snapshot!==details){box.dataset.snapshot=details;box.innerHTML=details;}
@@ -1389,6 +1421,11 @@ async function submitSupport(control,payload){
  try{
   await window.ladderAction(payload);
   control.reset?.();
+  if(payload.action==="support-delete"){
+   supportSelected="";supportDeletePending="";supportThread=null;
+   supportTickets=supportTickets.filter(ticket=>ticket.id!==payload.id);
+   paintSupport();notify("Demande supprimée.");
+  }
   if(payload.action==="support-open")notify("Demande envoyée à l’équipe.");
   await loadSupport();
  }catch(e){notify(e);}finally{submit.disabled=false;}

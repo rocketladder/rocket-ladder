@@ -131,6 +131,12 @@ func supportAction(d *Data, u *User, in Action) error {
 			return errors.New("Seule l’équipe peut fermer la demande.")
 		}
 		ticket.Closed = true
+	case "support-delete":
+		if !canSupport(u.Role) || !ticket.Closed {
+			return errors.New("Seule l’équipe peut supprimer une demande fermée.")
+		}
+		delete(d.Tickets, ticket.ID)
+		return nil
 	case "support-reopen":
 		if !canSupport(u.Role) {
 			return errors.New("Seule l’équipe peut rouvrir la demande.")

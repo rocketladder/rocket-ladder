@@ -308,6 +308,7 @@ func (a *API) publicProfile(w http.ResponseWriter, r *http.Request) {
 			"ratings": u.Ratings, "relation": relation, "founder_title": founderTitle}
 		if active {
 			result["pack_expires_at"] = u.Founder.ExpiresAt
+			result["pack_plan"] = u.Founder.Plan
 			result["avatar_style"] = u.Founder.Avatar
 			result["banner_style"] = u.Founder.Banner
 		}
